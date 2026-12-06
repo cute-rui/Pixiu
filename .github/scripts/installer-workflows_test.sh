@@ -115,6 +115,10 @@ if [ "$1" = "api" ]; then
       printf '%s\n' "${FAKE_MAIN_SHA:?}"
       exit 0
       ;;
+    *"/compare/"*)
+      printf '%s\n' "${FAKE_COMPARE_STATUS:-ahead}"
+      exit 0
+      ;;
     *"/releases/latest"*)
       if [ -n "${FAKE_LATEST_TAG:-}" ]; then
         printf '%s\n' "$FAKE_LATEST_TAG"
@@ -145,6 +149,9 @@ if [ "$1" = "release" ] && [ "$2" = "create" ]; then
   exit 0
 fi
 if [ "$1" = "release" ] && [ "$2" = "upload" ]; then
+  exit 0
+fi
+if [ "$1" = "release" ] && [ "$2" = "edit" ]; then
   exit 0
 fi
 echo "unexpected gh invocation: $*" >&2
@@ -210,6 +217,8 @@ if has_arg "delete" || has_arg "create"; then
 fi
 assert_ok has_arg "upload"
 assert_ok has_arg "--clobber"
+assert_ok has_arg "edit"
+assert_ok has_arg "Pixiu main prerelease abc123"
 assert_ok has_arg_suffix "/Pixiu_2.6.0_amd64.deb"
 assert_ok has_arg_suffix "/pixiu-android-arm64-v8a.apk"
 assert_ok has_arg_suffix "/pixiu-android-armeabi-v7a.apk"
@@ -225,7 +234,7 @@ assert_ok has_arg "--latest=false"
 assert_ok has_arg "--target"
 assert_ok has_arg "abc123"
 assert_ok has_arg "prerelease"
-assert_ok has_arg "Pixiu main prerelease"
+assert_ok has_arg "Pixiu main prerelease abc123"
 
 FAKE_RELEASE_EXISTS=0 FAKE_MAIN_SHA=abc123 run_publish "$assets"
 if has_arg "delete" || has_arg "upload"; then
@@ -233,6 +242,13 @@ if has_arg "delete" || has_arg "upload"; then
   fail=1
 fi
 assert_ok has_arg "create"
+assert_ok has_arg "Pixiu main prerelease abc123"
+
+FAKE_RELEASE_EXISTS=1 FAKE_RELEASE_SHA=newersha FAKE_COMPARE_STATUS=behind FAKE_MAIN_SHA=abc123 run_publish "$assets"
+if has_arg "delete" || has_arg "upload" || has_arg "create"; then
+  echo "FAIL: an older build appended to a newer prerelease" >&2
+  fail=1
+fi
 
 FAKE_MAIN_SHA=newer run_publish "$assets"
 if has_arg "delete" || has_arg "create"; then

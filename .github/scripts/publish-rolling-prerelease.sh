@@ -2,16 +2,21 @@
 # Attach whatever just finished to the rolling prerelease for main.
 # Tag: prerelease
 # Title: Pixiu main prerelease
-# The first build of a commit opens the prerelease. Later builds add their
-# files. A new commit replaces the previous prerelease. This is not Latest.
+# The first build of a commit opens the prerelease. Later builds of that
+# same commit add their files. An older prerelease is deleted and replaced.
+# A newer prerelease is left alone. This is not Latest.
 # Branch history is not rewritten.
 set -euo pipefail
 
 assets="${1:?asset directory is required}"
-tag="${PIXIU_PRERELEASE_TAG:-prerelease}"
-title="${PIXIU_PRERELEASE_TITLE:-Pixiu main prerelease}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 sha="${GITHUB_SHA:?GITHUB_SHA is required}"
+tag="${PIXIU_PRERELEASE_TAG:-prerelease}"
+title="${PIXIU_PRERELEASE_TITLE:-Pixiu main prerelease}"
+case " $title " in
+  *" $sha "*) ;;
+  *) title="${title} ${sha}" ;;
+esac
 ref="${GITHUB_REF:-}"
 server="${GITHUB_SERVER_URL:-https://github.com}"
 
@@ -116,12 +121,20 @@ if [ "${DRY_RUN:-}" = "1" ]; then
 fi
 
 publish_once() {
-  local existing=""
+  local existing="" status=""
   if existing=$(gh release view "$tag" --repo "$repo" --json targetCommitish --jq .targetCommitish 2>/dev/null); then
     if [ "$existing" = "$sha" ]; then
-      gh release upload "$tag" --repo "$repo" --clobber "${files[@]}"
+      gh release upload "$tag" --repo "$repo" --clobber "${files[@]}" || return 1
+      gh release edit "$tag" --repo "$repo" --title "$title" --latest=false
       return $?
     fi
+    # ahead means this build is newer than the published prerelease.
+    status=$(gh api "repos/${repo}/compare/${existing}...${sha}" --jq .status) || return 1
+    if [ "$status" != "ahead" ]; then
+      echo "prerelease ${tag} is ${existing}, which is not older than ${sha} (${status}). Leaving it unchanged."
+      exit 0
+    fi
+    echo "prerelease ${tag} is ${existing}, older than ${sha}. Replacing it."
     gh release delete "$tag" --repo "$repo" --yes --cleanup-tag || return 1
   fi
   gh release create "$tag" \
