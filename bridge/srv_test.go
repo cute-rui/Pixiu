@@ -98,8 +98,11 @@ func TestRejectedProfileAddresses(t *testing.T) {
 			t.Fatalf("expected keep %s", raw)
 		}
 	}
-	if !addressesRejected([]netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("100.64.0.2")}) {
-		t.Fatal("mixed addresses should be rejected")
+	if addressesRejected([]netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("100.64.0.2")}) {
+		t.Fatal("an overlay address is a valid profile target")
+	}
+	if !addressesRejected([]netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("127.0.0.1")}) {
+		t.Fatal("loopback should be rejected")
 	}
 	if addressesRejected([]netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}) {
 		t.Fatal("public addresses should be kept")
@@ -147,20 +150,17 @@ func TestDiscoverSkipsBadTargetsAndKeepsOrder(t *testing.T) {
 	}
 }
 
-func TestDiscoverRejectsOverlayAndLeavesNoURL(t *testing.T) {
+func TestDiscoverKeepsOverlayTarget(t *testing.T) {
 	result := discoverProfile(context.Background(), "https://api.example.com", []string{"1.1.1.1"}, nil,
 		func(context.Context, string, []string, ProtectFunc) ([]srvRecord, error) {
 			return []srvRecord{{port: 443, target: "profile.example"}}, nil
 		},
 		func(context.Context, string, []string, ProtectFunc) ([]netip.Addr, error) {
-			return []netip.Addr{netip.MustParseAddr("203.0.113.5"), netip.MustParseAddr("100.64.0.8")}, nil
+			return []netip.Addr{netip.MustParseAddr("100.64.1.206")}, nil
 		},
 	)
-	if result.Kind != kindRejected || result.URL != "" || len(result.URLs) != 0 {
+	if result.Kind != kindURL || result.URL != "https://profile.example/pixiu.yaml" {
 		t.Fatalf("result %+v", result)
-	}
-	if result.Message == "" {
-		t.Fatal("missing reason")
 	}
 }
 

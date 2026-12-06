@@ -72,8 +72,8 @@ func DiscoverJSON(ctx context.Context, managementURL string, servers []string, p
 }
 
 // DiscoverProfile queries _pixiu._tcp.<management-hostname>. using the given
-// resolvers. Servers on the overlay, loopback, link-local, unspecified, or
-// multicast ranges are skipped.
+// resolvers. A target on the NetBird overlay is kept and later fetched through
+// the tunnel. Loopback, link-local, unspecified, and multicast targets are skipped.
 func DiscoverProfile(ctx context.Context, managementURL string, servers []string, protect ProtectFunc) ProfileResult {
 	return discoverProfile(ctx, managementURL, usableDNS(servers), protect, querySRV, resolveHost)
 }
@@ -169,7 +169,7 @@ func missingProfile(host string) ProfileResult {
 }
 
 func rejectedProfile(host string) ProfileResult {
-	return profileResult(kindRejected, host, nil, fmt.Sprintf("The _pixiu._tcp target on %s was rejected because it points at an overlay, loopback, link-local, or other local address. The subscription was left unchanged.", host))
+	return profileResult(kindRejected, host, nil, fmt.Sprintf("The _pixiu._tcp target on %s was rejected because it points at a loopback, link-local, or other local address. The subscription was left unchanged.", host))
 }
 
 func managementHost(raw string) (string, string) {
@@ -260,11 +260,19 @@ func addressesRejected(addrs []netip.Addr) bool {
 		return true
 	}
 	for _, addr := range addrs {
-		if rejectedProfileIP(addr) {
+		if localProfileIP(addr) {
 			return true
 		}
 	}
 	return false
+}
+
+func localProfileIP(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast()
 }
 
 func rejectedProfileIP(addr netip.Addr) bool {
