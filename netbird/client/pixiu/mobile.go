@@ -47,6 +47,11 @@ func SetProtectFunc(fn func(fd int) bool) {
 	controller.engine.SetProtectFunc(bridge.ProtectFunc(fn))
 }
 
+// SetHome selects the directory where Mihomo stores Country.mmdb.
+func SetHome(dir string) error {
+	return bridge.PrepareHome(dir)
+}
+
 // UpdateSubscription loads the single subscription and hot-reloads Mihomo.
 func UpdateSubscription(ctx context.Context, rawURL string) (string, error) {
 	mu.Lock()

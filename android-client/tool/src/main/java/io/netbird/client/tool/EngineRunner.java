@@ -55,6 +55,11 @@ class EngineRunner {
                 tunAdapter,
                 iFaceDiscover,
                 networkChangeListener);
+        try {
+            goClient.setPixiuHome(new java.io.File(context.getFilesDir(), "mihomo").getAbsolutePath());
+        } catch (Exception e) {
+            Log.e(LOGTAG, "failed to set mihomo home", e);
+        }
 
         // The engine reads MDM-managed values through this. Registering it on the
         // client covers every config read the run loop makes, including the ones

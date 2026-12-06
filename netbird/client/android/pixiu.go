@@ -23,6 +23,11 @@ func (c *Client) SetPixiuProtector(p Protector) {
 	pixiu.SetProtectFunc(p.Protect)
 }
 
+// SetPixiuHome is the app files directory Mihomo uses for Country.mmdb.
+func (c *Client) SetPixiuHome(dir string) error {
+	return pixiu.SetHome(dir)
+}
+
 // PixiuUpdateSubscription fetches the single Mihomo subscription and returns
 // a JSON node list. Mihomo hot-reloads; NetBird is not restarted.
 func (c *Client) PixiuUpdateSubscription(url string) (string, error) {

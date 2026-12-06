@@ -90,6 +90,9 @@ func (e *Engine) UpdateSubscription(ctx context.Context, rawURL string) (string,
 
 // ApplySubscription hot-reloads Mihomo from subscription bytes already in memory.
 func (e *Engine) ApplySubscription(body []byte, previous string) (string, error) {
+	if err := PrepareHome(""); err != nil {
+		return "", err
+	}
 	rt, err := ParseSubscription(body)
 	if err != nil {
 		return "", err
