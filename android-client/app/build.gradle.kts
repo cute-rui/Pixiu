@@ -1,3 +1,6 @@
+// The Android plugin adds a `java` extension, which shadows the java package.
+import java.util.concurrent.TimeUnit
+
 val hasGoogleServicesJson = rootProject.file("app/google-services.json").exists()
 
 plugins {
@@ -45,7 +48,7 @@ fun pixiuGit(root: File, vararg args: String): String? {
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
         val text = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        val finished = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+        val finished = process.waitFor(5, TimeUnit.SECONDS)
         if (!finished) {
             process.destroyForcibly()
             null
