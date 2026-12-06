@@ -3,6 +3,8 @@ name: android
 # Pushes to main are built by prerelease.yml so each commit is packaged once.
 # Pull requests, other branches, and manual runs still build and upload one
 # signed release APK per ABI. There is no universal APK and no AAB.
+# After assembleRelease, apksigner signs each ABI split again (v1, v2, and v3).
+# Gradle can leave a split with only a v2 signature, which has no JAR certificate.
 #
 # Release signing uses one keystore from Actions secrets, not the debug keystore.
 # The keystore is decoded only in this job, under RUNNER_TEMP, and is not written
@@ -132,28 +134,16 @@ jobs:
           bash .github/scripts/stage-android-apks.sh \
             android-client/app/build/outputs/apk/release \
             dist
-          apksigner="${ANDROID_HOME}/build-tools/34.0.0/apksigner"
-          if [ ! -x "${apksigner}" ]; then
-            echo "apksigner not found" >&2
-            exit 1
-          fi
-          shopt -s nullglob
-          staged=(dist/pixiu-android-*.apk)
-          if [ "${#staged[@]}" -ne 4 ]; then
-            echo "expected 4 per-ABI apks, found ${#staged[@]}" >&2
-            exit 1
-          fi
-          for apk in "${staged[@]}"; do
-            if ! certs=$("${apksigner}" verify --print-certs "$apk"); then
-              echo "::error::Release APK signature verification failed: $(basename "$apk")" >&2
-              exit 1
-            fi
-            printf '%s\n' "${certs}"
-            if printf '%s\n' "${certs}" | grep -q "CN=Android Debug"; then
-              echo "::error::$(basename "$apk") is signed with the Android debug certificate." >&2
-              exit 1
-            fi
-          done
+      - name: sign release apks
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export APKSIGNER="${ANDROID_HOME}/build-tools/34.0.0/apksigner"
+          bash .github/scripts/sign-android-apks.sh dist
       - uses: actions/upload-artifact@v4
         with:
           name: pixiu-android-apk

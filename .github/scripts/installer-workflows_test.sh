@@ -306,6 +306,121 @@ if has_arg "delete"; then
   fail=1
 fi
 
+sign_android="$root/.github/scripts/sign-android-apks.sh"
+sign_dir="$tmp/sign-apks"
+mkdir -p "$sign_dir"
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+  printf 'apk-%s' "$abi" >"$sign_dir/pixiu-android-${abi}.apk"
+done
+sign_log="$tmp/apksigner-args"
+: >"$sign_log"
+stub="$tmp/apksigner"
+cat >"$stub" <<'EOF'
+#!/bin/sh
+printf '%s\0' "$@" >> "${APKSIGNER_ARGS_NUL:?}"
+if [ "$1" = "verify" ]; then
+  if [ -n "${STUB_VERIFY_OUT:-}" ]; then
+    printf '%s\n' "$STUB_VERIFY_OUT"
+    exit "${STUB_VERIFY_STATUS:-0}"
+  fi
+  printf '%s\n' "Verified using v1 scheme (JAR signing): true"
+  printf '%s\n' "Verified using v2 scheme (APK Signature Scheme v2): true"
+  printf '%s\n' "Verified using v3 scheme (APK Signature Scheme v3): true"
+  printf '%s\n' "Signer #1 certificate DN: CN=Pixiu"
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$stub"
+keystore="$tmp/release.keystore"
+printf 'ks' >"$keystore"
+APKSIGNER_ARGS_NUL="$sign_log"
+export APKSIGNER_ARGS_NUL
+assert_ok env \
+  APKSIGNER="$stub" \
+  APKSIGNER_ARGS_NUL="$sign_log" \
+  ANDROID_KEYSTORE_FILE="$keystore" \
+  ANDROID_KEYSTORE_PASSWORD=store-secret \
+  ANDROID_KEY_ALIAS=pixiu \
+  ANDROID_KEY_PASSWORD=key-secret \
+  bash "$sign_android" "$sign_dir"
+
+sign_has() {
+  local want="$1"
+  local field
+  while IFS= read -r -d '' field || [ -n "$field" ]; do
+    if [ "$field" = "$want" ]; then
+      return 0
+    fi
+  done <"$APKSIGNER_ARGS_NUL"
+  return 1
+}
+sign_pair() {
+  local flag="$1"
+  local value="$2"
+  local prev=""
+  local field
+  while IFS= read -r -d '' field || [ -n "$field" ]; do
+    if [ "$prev" = "$flag" ] && [ "$field" = "$value" ]; then
+      return 0
+    fi
+    prev="$field"
+  done <"$APKSIGNER_ARGS_NUL"
+  return 1
+}
+assert_ok sign_pair "--v1-signing-enabled" true
+assert_ok sign_pair "--v2-signing-enabled" true
+assert_ok sign_pair "--v3-signing-enabled" true
+assert_ok sign_pair "--v4-signing-enabled" false
+assert_ok sign_pair "--min-sdk-version" 21
+assert_ok sign_has "env:ANDROID_KEYSTORE_PASSWORD"
+assert_ok sign_has "env:ANDROID_KEY_PASSWORD"
+# Four splits, two flag occurrences per scheme would be enough; require each
+# ABI path was handed to apksigner sign.
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+  assert_ok sign_has "$sign_dir/pixiu-android-${abi}.apk"
+done
+
+assert_fail env \
+  APKSIGNER="$stub" \
+  APKSIGNER_ARGS_NUL="$sign_log" \
+  ANDROID_KEYSTORE_FILE="$keystore" \
+  ANDROID_KEYSTORE_PASSWORD=store-secret \
+  ANDROID_KEY_ALIAS=pixiu \
+  bash "$sign_android" "$sign_dir"
+
+v2_only=$'Verified using v1 scheme (JAR signing): false\nVerified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): false\nSigner #1 certificate DN: CN=Pixiu'
+assert_fail env \
+  APKSIGNER="$stub" \
+  APKSIGNER_ARGS_NUL="$sign_log" \
+  STUB_VERIFY_OUT="$v2_only" \
+  ANDROID_KEYSTORE_FILE="$keystore" \
+  ANDROID_KEYSTORE_PASSWORD=store-secret \
+  ANDROID_KEY_ALIAS=pixiu \
+  ANDROID_KEY_PASSWORD=key-secret \
+  bash "$sign_android" "$sign_dir"
+
+debug_cert=$'Verified using v1 scheme (JAR signing): true\nVerified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true\nSigner #1 certificate DN: CN=Android Debug, O=Android, C=US'
+assert_fail env \
+  APKSIGNER="$stub" \
+  APKSIGNER_ARGS_NUL="$sign_log" \
+  STUB_VERIFY_OUT="$debug_cert" \
+  ANDROID_KEYSTORE_FILE="$keystore" \
+  ANDROID_KEYSTORE_PASSWORD=store-secret \
+  ANDROID_KEY_ALIAS=pixiu \
+  ANDROID_KEY_PASSWORD=key-secret \
+  bash "$sign_android" "$sign_dir"
+
+rm -f "$sign_dir/pixiu-android-x86.apk"
+assert_fail env \
+  APKSIGNER="$stub" \
+  APKSIGNER_ARGS_NUL="$sign_log" \
+  ANDROID_KEYSTORE_FILE="$keystore" \
+  ANDROID_KEYSTORE_PASSWORD=store-secret \
+  ANDROID_KEY_ALIAS=pixiu \
+  ANDROID_KEY_PASSWORD=key-secret \
+  bash "$sign_android" "$sign_dir"
+
 if [ "$fail" -ne 0 ]; then
   echo "installer workflow tests failed" >&2
   exit 1

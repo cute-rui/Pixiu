@@ -76,6 +76,11 @@ val pixiuGitCommitUnix = pixiuGitRootDir?.let {
 android {
     signingConfigs {
         create("release") {
+            // ABI splits have shipped with only a v2 signature. Installers that
+            // look for a JAR certificate then report that the package has none.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
             // NETBIRD_UPLOAD_* stays first so the vendored release workflow is unchanged.
             val storeFilePath = firstSet("NETBIRD_UPLOAD_STORE_FILE", "ANDROID_KEYSTORE_FILE")
             val storePassword = firstSet("NETBIRD_UPLOAD_STORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD")
@@ -98,7 +103,11 @@ android {
     compileSdk = rootProject.extra["compileSdkVersion"] as Int
 
     defaultConfig {
-        applicationId = getPropertyOrEnv("NETBIRD_APPLICATION_ID")?.takeIf { it.isNotBlank() } ?: "io.netbird.client"
+        // Desktop bundle id is io.github.cute-rui.pixiu. Android rejects '-' in a
+        // package name (FrameworkParsingPackageUtils.validateName), so the
+        // installable id keeps those segments and replaces the hyphen.
+        applicationId = getPropertyOrEnv("NETBIRD_APPLICATION_ID")?.takeIf { it.isNotBlank() }
+            ?: "io.github.cute_rui.pixiu"
         minSdk = rootProject.extra["minSdkVersion"] as Int
         targetSdk = rootProject.extra["targetSdkVersion"] as Int
         versionCode = rootProject.extra["appVersionCode"] as Int
