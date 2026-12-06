@@ -276,7 +276,12 @@ func TestQuerySRVRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	records, err := querySRV(ctx, "api.example.com", []string{pc.LocalAddr().String()}, nil)
-	<-done
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		pc.Close()
+		t.Fatal("DNS server did not see a query")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

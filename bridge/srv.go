@@ -311,6 +311,28 @@ func normalizeDNS(server string) (string, bool) {
 	return net.JoinHostPort(ip.String(), port), true
 }
 
+// dnsDialAddr adds port 53 when a resolver is only an IP or hostname.
+// Unlike normalizeDNS, it keeps loopback so a local test server can answer.
+func dnsDialAddr(server string) (string, bool) {
+	server = strings.TrimSpace(server)
+	if server == "" {
+		return "", false
+	}
+	if host, port, err := net.SplitHostPort(server); err == nil && port != "" {
+		return net.JoinHostPort(host, port), true
+	}
+	if strings.HasPrefix(server, "[") && strings.Contains(server, "]") {
+		return "", false
+	}
+	if ip, err := netip.ParseAddr(server); err == nil {
+		return net.JoinHostPort(ip.String(), "53"), true
+	}
+	if strings.Contains(server, ":") || strings.Contains(server, " ") {
+		return "", false
+	}
+	return net.JoinHostPort(server, "53"), true
+}
+
 func querySRV(ctx context.Context, host string, servers []string, protect ProtectFunc) ([]srvRecord, error) {
 	message, err := queryName(ctx, "_pixiu._tcp."+host+".", dnsSRV, servers, protect)
 	if err != nil {
@@ -388,12 +410,12 @@ func queryName(ctx context.Context, name string, qtype uint16, servers []string,
 	var last error
 	for _, server := range servers {
 		// Android LinkProperties reports a resolver as a bare IP. Dial requires a port.
-		normalized, ok := normalizeDNS(server)
+		address, ok := dnsDialAddr(server)
 		if !ok {
 			last = fmt.Errorf("DNS server %s is not usable", server)
 			continue
 		}
-		buf, err := exchange(ctx, normalized, packet, protect)
+		buf, err := exchange(ctx, address, packet, protect)
 		if err != nil {
 			last = err
 			continue
