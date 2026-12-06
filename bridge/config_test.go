@@ -1,11 +1,14 @@
 package bridge
 
 import (
+	"context"
 	"encoding/base64"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/config"
 	"gopkg.in/yaml.v3"
 )
@@ -152,6 +155,44 @@ rules:
 	}
 }
 
+func TestBuildRuntimeKeepsProfileRulesAndEveryProxy(t *testing.T) {
+	raw := []byte(`
+mode: global
+proxies:
+  - {name: a, type: ss, server: 100.64.0.2, port: 1}
+  - {name: c, type: ss, server: 100.64.0.4, port: 1}
+proxy-groups:
+  - {name: Exit, type: select, proxies: [a]}
+rules:
+  - DOMAIN-SUFFIX,example.com,Exit
+  - MATCH,DIRECT
+`)
+	rt, err := ParseSubscription(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.Nodes) != 2 || rt.Nodes[0].Name != "a" || rt.Nodes[1].Name != "c" {
+		t.Fatalf("nodes = %+v", rt.Nodes)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(rt.YAML, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["mode"] != "rule" {
+		t.Fatalf("mode = %#v", doc["mode"])
+	}
+	rules, _ := doc["rules"].([]any)
+	if len(rules) != 2 || rules[0] != "DOMAIN-SUFFIX,example.com,Exit" || rules[1] != "MATCH,DIRECT" {
+		t.Fatalf("rules = %#v", rules)
+	}
+	groups, _ := doc["proxy-groups"].([]any)
+	group, _ := groups[0].(map[string]any)
+	names, _ := group["proxies"].([]any)
+	if len(names) != 2 || names[1] != "c" {
+		t.Fatalf("group proxies = %#v", names)
+	}
+}
+
 func TestBuildRuntimeNoProxies(t *testing.T) {
 	raw := []byte("proxies: []\nrules:\n  - MATCH,DIRECT\n")
 	if _, err := ParseSubscription(raw); err == nil || !strings.Contains(err.Error(), "no proxies") {
@@ -170,6 +211,34 @@ proxies:
 	}
 	if _, err := config.Parse(rt.YAML); err != nil {
 		t.Fatalf("mihomo %s rejected runtime config: %v", MihomoVersion, err)
+	}
+}
+
+func TestDirectDialIsProtected(t *testing.T) {
+	var protected bool
+	installDialHook(nil, func(fd int) bool {
+		protected = true
+		return true
+	})
+	t.Cleanup(clearDialHook)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _ = dialer.DialContext(ctx, "tcp", "203.0.113.1:9")
+	if !protected {
+		t.Fatal("direct dial was not excluded from the tunnel")
+	}
+}
+
+func TestProtocolDialRefusesPublicAddress(t *testing.T) {
+	err := controlSocket("tcp", "203.0.113.1:9", nil, nil, nil, true)
+	if err == nil || !strings.Contains(err.Error(), "non-overlay") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := controlSocket("tcp", "100.64.0.2:1", nil, nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if protocolDial() {
+		t.Fatal("a test goroutine is not a protocol-server dial")
 	}
 }
 

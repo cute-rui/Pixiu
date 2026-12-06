@@ -2,6 +2,8 @@ package io.netbird.client.ui.home;
 
 import android.content.Context;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.method.KeyListener;
@@ -28,6 +30,7 @@ import io.netbird.client.R;
 import io.netbird.client.ServiceAccessor;
 import io.netbird.client.databinding.SheetExitNodePickerBinding;
 import io.netbird.client.tool.CoalescingWorker;
+import io.netbird.client.tool.MihomoNotice;
 import io.netbird.client.tool.PixiuSrvSync;
 import io.netbird.client.tool.Preferences;
 import io.netbird.client.tool.SrvAdoption;
@@ -54,6 +57,16 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
     private boolean renderingSrv;
     private int appliedSrvGeneration = -1;
     private final Runnable srvListener = this::renderSrv;
+    private final Handler logHandler = new Handler(Looper.getMainLooper());
+    private final Runnable logTick = new Runnable() {
+        @Override
+        public void run() {
+            refreshLogs();
+            if (binding != null) {
+                logHandler.postDelayed(this, 1000);
+            }
+        }
+    };
     // getNetworks() is a JNI call into Go; keep it off the main thread.
     private final CoalescingWorker exitNodesLoader = new CoalescingWorker("nb-exit-node-picker", this::loadExitNodes);
 
@@ -121,10 +134,12 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
         exitNodesLoader.request();
         renderSrv();
         requestSrvSync(SrvAdoption.PANEL);
+        logHandler.post(logTick);
     }
 
     @Override
     public void onDestroyView() {
+        logHandler.removeCallbacks(logTick);
         PixiuSrvSync.unlisten(srvListener);
         if (binding != null) {
             preferences.setWifiBlacklist(binding.wifiBlacklist.getText().toString());
@@ -161,6 +176,7 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
         binding.netbirdPanel.setVisibility(View.GONE);
         binding.mihomoPanel.setVisibility(View.VISIBLE);
         renderSrv();
+        refreshLogs();
     }
 
     private void loadExitNodes() {
@@ -310,6 +326,12 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
             showMihomoStatus(getString(R.string.mihomo_looking_up), true);
         } else if (!state.error.isEmpty()) {
             showMihomoStatus(getString(R.string.mihomo_failed, state.error), false);
+        } else if (MihomoNotice.stopsExit(state.notice)) {
+            if (MihomoNotice.unusable(state.notice)) {
+                showMihomoStatus(getString(R.string.mihomo_node_unusable, MihomoNotice.node(state.notice), MihomoNotice.detail(state.notice)), false);
+            } else {
+                showMihomoStatus(getString(R.string.mihomo_node_gone, MihomoNotice.node(state.notice)), false);
+            }
         } else if (state.wrote) {
             showMihomoStatus(getString(R.string.mihomo_srv_saved, state.wroteUrl, state.wroteHost), false);
         } else if (!state.message.isEmpty()) {
@@ -328,13 +350,48 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
             } else {
                 serviceAccessor.pixiuSelectNode(entry.routeId);
             }
+            markMihomoSelection();
+            refreshLogs();
         } catch (Exception e) {
             Log.e(TAG, "Failed to switch Mihomo node", e);
             Toast.makeText(requireContext(),
                     getString(R.string.exit_node_switch_failed, e.getMessage()),
                     Toast.LENGTH_SHORT).show();
         }
-        dismiss();
+    }
+
+    private void markMihomoSelection() {
+        if (mihomoAdapter == null) {
+            return;
+        }
+        String selected = preferences.getPixiuNode();
+        for (int i = 0; i < mihomoEntries.size(); i++) {
+            ExitNodePickerAdapter.Entry old = mihomoEntries.get(i);
+            boolean on = old.routeId == null ? selected.isEmpty() : selected.equals(old.routeId);
+            if (old.selected != on) {
+                mihomoEntries.set(i, new ExitNodePickerAdapter.Entry(old.routeId, old.label, on));
+            }
+        }
+        mihomoAdapter.notifyDataSetChanged();
+    }
+
+    private void refreshLogs() {
+        if (binding == null || binding.mihomoPanel.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        String text = "";
+        try {
+            if (serviceAccessor != null) {
+                text = serviceAccessor.pixiuLogs();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "mihomo logs", e);
+        }
+        if (text == null || text.isEmpty()) {
+            binding.mihomoLogs.setText(getString(R.string.mihomo_logs_empty));
+        } else {
+            binding.mihomoLogs.setText(text);
+        }
     }
 
     private void showMihomoStatus(String text, boolean loading) {

@@ -2571,6 +2571,19 @@ func (e *Engine) GetWgV6Addr() netip.Addr {
 	return e.wgInterface.Address().IPv6
 }
 
+// WgInterfaceName is the live tunnel interface, or empty before it exists.
+func (e *Engine) WgInterfaceName() string {
+	if e == nil {
+		return ""
+	}
+	e.syncMsgMux.Lock()
+	defer e.syncMsgMux.Unlock()
+	if e.wgInterface == nil {
+		return ""
+	}
+	return e.wgInterface.Name()
+}
+
 func (e *Engine) RenewTun(fd int) error {
 	e.syncMsgMux.Lock()
 	wgInterface := e.wgInterface

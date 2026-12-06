@@ -117,6 +117,31 @@
             android:layout_height="wrap_content"
             tools:listitem="@layout/list_item_exit_node_picker" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="12dp"
+            android:text="@string/mihomo_logs"
+            android:textColor="#B3B3B3"
+            android:textAllCaps="true"
+            android:textSize="13sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="160dp"
+            android:fillViewport="true">
+
+            <TextView
+                android:id="@+id/mihomo_logs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="@string/mihomo_logs_empty"
+                android:textColor="#B3B3B3"
+                android:textIsSelectable="true"
+                android:textSize="12sp" />
+        </ScrollView>
+
         <EditText
             android:id="@+id/wifi_blacklist"
             android:layout_width="match_parent"

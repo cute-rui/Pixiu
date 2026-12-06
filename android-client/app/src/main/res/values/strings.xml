@@ -180,6 +180,10 @@
     <string name="mihomo_srv_from">Profile from _pixiu._tcp on %1$s</string>
     <string name="mihomo_srv_offer">This server publishes %1$s. The subscription you saved is still in use.</string>
     <string name="mihomo_srv_saved">Saved %1$s from _pixiu._tcp on %2$s into the subscription.</string>
+    <string name="mihomo_node_gone">%1$s is no longer in the profile. The Mihomo exit was stopped.</string>
+    <string name="mihomo_node_unusable">%1$s can no longer be used (%2$s). The Mihomo exit was stopped.</string>
+    <string name="mihomo_logs">Logs</string>
+    <string name="mihomo_logs_empty">Logs appear here while the Mihomo exit is running.</string>
     <string name="wifi_blacklist_hint">Wi-Fi blacklist, one SSID per line</string>
 
     <string name="change_server_setup_key">Add this device with a setup key</string>

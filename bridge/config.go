@@ -34,9 +34,11 @@ type Runtime struct {
 // ParseSubscription decodes one Clash/Mihomo subscription (raw YAML, or YAML
 // wrapped in base64) into a runtime config.
 //
-// The first type:select group becomes the node list. When the document has no
-// select group, proxies are placed in a group named Pixiu and the only rule is
-// MATCH,Pixiu.
+// The first type:select group is the group the UI switches. Every concrete
+// proxy is a member of that group, so each one can be selected as its
+// outbound. When the document has no select group, proxies are placed in a
+// group named Pixiu and the only rule is MATCH,Pixiu. Profile rules otherwise
+// stay; mode is rule, so those rules decide what reaches the selected node.
 func ParseSubscription(raw []byte) (*Runtime, error) {
 	body, err := decodeSubscription(raw)
 	if err != nil {
@@ -104,6 +106,7 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 
 	groupName := ""
 	var nodes []Node
+	var group map[string]any
 	for _, g := range groups {
 		if !strings.EqualFold(str(g["type"]), "select") {
 			continue
@@ -118,6 +121,7 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 		}
 		groupName = name
 		nodes = found
+		group = g
 		break
 	}
 
@@ -136,6 +140,24 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 		doc["proxy-groups"] = groups
 		doc["rules"] = []any{"MATCH,Pixiu"}
 		groupName = "Pixiu"
+	} else {
+		seen := make(map[string]bool, len(nodes))
+		for _, n := range nodes {
+			seen[n.Name] = true
+		}
+		names := stringList(group["proxies"])
+		proxies := make([]any, 0, len(names)+len(concrete))
+		for _, name := range names {
+			proxies = append(proxies, name)
+		}
+		for _, p := range concrete {
+			if seen[p.Name] {
+				continue
+			}
+			proxies = append(proxies, p.Name)
+			nodes = append(nodes, p)
+		}
+		group["proxies"] = proxies
 	}
 	if rulesNeedReset(doc["rules"]) || len(stringList(doc["rules"])) == 0 {
 		doc["rules"] = []any{"MATCH," + groupName}
@@ -147,9 +169,9 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 	tun["auto-route"] = false
 	tun["auto-detect-interface"] = false
 	doc["tun"] = tun
-	if str(doc["mode"]) == "" {
-		doc["mode"] = "rule"
-	}
+	// Rule mode keeps the profile rules in charge of the selected node.
+	doc["mode"] = "rule"
+	doc["log-level"] = "info"
 	doc["geo-auto-update"] = false
 
 	out, err := yaml.Marshal(doc)

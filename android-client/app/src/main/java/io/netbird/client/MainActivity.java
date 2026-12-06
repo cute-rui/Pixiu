@@ -815,6 +815,14 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
         new Preferences(this).setPixiuNode("");
     }
 
+    @Override
+    public String pixiuLogs() {
+        if (mBinder == null) {
+            return "";
+        }
+        return mBinder.pixiuLogs();
+    }
+
     private void deselectSelectedExitNodes() {
         NetworkArray networks = getNetworks();
         if (networks == null) {

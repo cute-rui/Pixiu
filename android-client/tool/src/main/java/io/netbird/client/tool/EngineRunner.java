@@ -507,7 +507,9 @@ class EngineRunner {
     }
 
     public String pixiuUpdateSubscription(String url) throws Exception {
-        return goClient.pixiuUpdateSubscription(url);
+        String json = goClient.pixiuUpdateSubscription(url);
+        publishPixiuExcludes();
+        return json;
     }
 
     public void syncPixiuSubscription(int trigger, Runnable clearNode, Runnable done) {
@@ -521,17 +523,43 @@ class EngineRunner {
             @Override
             public String update(String url) throws Exception {
                 warnIfOnMainThread("pixiuUpdateSubscription");
-                return goClient.pixiuUpdateSubscription(url);
+                return pixiuUpdateSubscription(url);
+            }
+
+            @Override
+            public String notice() {
+                warnIfOnMainThread("pixiuExitNotice");
+                return goClient.pixiuExitNotice();
             }
         }, clearNode, trigger, done);
     }
 
     public void pixiuSelectNode(String name) throws Exception {
         goClient.pixiuSelectNode(name);
+        IFace.setMihomoDefaultRoute(true);
+        publishPixiuExcludes();
     }
 
     public void pixiuClearNode() {
         goClient.pixiuClearNode();
+    }
+
+    public String pixiuLogs() {
+        return goClient.pixiuLogs();
+    }
+
+    private void publishPixiuExcludes() {
+        try {
+            IFace.setMihomoExcludedRoutes(goClient.pixiuExcludedRoutes());
+        } catch (Exception e) {
+            Log.w(LOGTAG, "mihomo exclude routes", e);
+        }
+        if (IFace.mihomoDefaultRoute) {
+            Runnable refresh = IFace.mihomoRouteRefresh;
+            if (refresh != null) {
+                refresh.run();
+            }
+        }
     }
 
     public void deselectRoute(String route) throws Exception {

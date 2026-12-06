@@ -4,6 +4,7 @@ package pixiu
 
 import (
 	"context"
+	"io"
 	"sync"
 
 	"github.com/pixiu/mihomo-bridge"
@@ -32,7 +33,43 @@ func AttachDevice(dev *device.FilteredDevice) {
 	mu.Lock()
 	defer mu.Unlock()
 	controller.device = dev
+	if dev == nil {
+		controller.engine.SetReturnWriter(nil)
+	} else {
+		controller.engine.SetReturnWriter(tunReturn{dev: dev})
+	}
 	controller.applyDivertLocked()
+}
+
+// SetUnderlay records peer public endpoints so profile rules can keep them DIRECT.
+func SetUnderlay(iface string, endpoints []string) {
+	mu.Lock()
+	defer mu.Unlock()
+	controller.engine.SetUnderlay(iface, endpoints)
+}
+
+// ExitNotice reports why the Mihomo exit was stopped on the last reload, once.
+func ExitNotice() string {
+	mu.Lock()
+	engine := controller.engine
+	mu.Unlock()
+	return engine.TakeNotice()
+}
+
+// Logs is the Mihomo core log for the running exit.
+func Logs() string {
+	mu.Lock()
+	engine := controller.engine
+	mu.Unlock()
+	return engine.Logs()
+}
+
+// ExcludedRoutes is one public-endpoint CIDR per line.
+func ExcludedRoutes() string {
+	mu.Lock()
+	engine := controller.engine
+	mu.Unlock()
+	return engine.ExcludedRoutes()
 }
 
 // SetProtectFunc excludes subscription fetches from the system TUN when the
@@ -97,4 +134,18 @@ type packetSink struct {
 
 func (s packetSink) WritePacket(packet []byte) error {
 	return s.engine.WritePacket(packet)
+}
+
+type tunReturn struct {
+	dev *device.FilteredDevice
+}
+
+func (t tunReturn) Write(p []byte) (int, error) {
+	if t.dev == nil {
+		return 0, io.ErrClosedPipe
+	}
+	if err := t.dev.Inject(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

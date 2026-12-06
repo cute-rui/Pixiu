@@ -26,6 +26,9 @@ public final class PixiuSrvSync {
         String discover(String managementURL, String dnsServers) throws Exception;
 
         String update(String url) throws Exception;
+
+        /** Why the last reload stopped the Mihomo exit, or empty. Cleared by the call. */
+        String notice();
     }
 
     public static final class State {
@@ -39,9 +42,11 @@ public final class PixiuSrvSync {
         public final String wroteUrl;
         public final String wroteHost;
         public final int generation;
+        public final String notice;
 
         State(boolean loading, boolean offer, String offerUrl, String message, String error,
-              String nodesJson, boolean wrote, String wroteUrl, String wroteHost, int generation) {
+              String nodesJson, boolean wrote, String wroteUrl, String wroteHost, int generation,
+              String notice) {
             this.loading = loading;
             this.offer = offer;
             this.offerUrl = offerUrl == null ? "" : offerUrl;
@@ -52,14 +57,15 @@ public final class PixiuSrvSync {
             this.wroteUrl = wroteUrl == null ? "" : wroteUrl;
             this.wroteHost = wroteHost == null ? "" : wroteHost;
             this.generation = generation;
+            this.notice = notice == null ? "" : notice;
         }
 
         static State idle() {
-            return new State(false, false, "", "", "", null, false, "", "", 0);
+            return new State(false, false, "", "", "", null, false, "", "", 0, "");
         }
 
         State loading() {
-            return new State(true, offer, offerUrl, message, "", null, false, "", "", generation);
+            return new State(true, offer, offerUrl, message, "", null, false, "", "", generation, "");
         }
     }
 
@@ -106,7 +112,7 @@ public final class PixiuSrvSync {
                 synchronized (LOCK) {
                     generation++;
                     state = new State(false, false, "", "", e.getMessage() == null ? "" : e.getMessage(),
-                            null, false, "", "", generation);
+                            null, false, "", "", generation, "");
                 }
             }
             notifyListeners();
@@ -157,12 +163,14 @@ public final class PixiuSrvSync {
 
         String nodesJson = null;
         String error = "";
+        String notice = "";
         boolean wrote = false;
         String wroteUrl = "";
         if (!decision.fetchUrls.isEmpty()) {
             for (String url : decision.fetchUrls) {
                 try {
                     String json = backend.update(url);
+                    notice = backend.notice();
                     synchronized (LOCK) {
                         nodesLoaded = true;
                     }
@@ -172,7 +180,18 @@ public final class PixiuSrvSync {
                         wrote = true;
                         wroteUrl = url;
                     }
-                    dropMissingNode(preferences, nodesJson, clearNode);
+                    String selected = preferences.getPixiuNode();
+                    boolean missing = dropMissingNode(preferences, nodesJson, clearNode);
+                    if (MihomoNotice.stopsExit(notice)) {
+                        preferences.setPixiuNode("");
+                        if (clearNode != null) {
+                            clearNode.run();
+                        }
+                        missing = true;
+                    }
+                    if (missing && notice.isEmpty() && selected != null && !selected.isEmpty()) {
+                        notice = MihomoNotice.GONE + selected;
+                    }
                     error = "";
                     break;
                 } catch (Exception e) {
@@ -191,7 +210,7 @@ public final class PixiuSrvSync {
             generation++;
             String message = error.isEmpty() ? decision.message : "";
             state = new State(false, decision.showOffer, decision.offerUrl, message, error,
-                    nodesJson, wrote, wroteUrl, lookup.host, generation);
+                    nodesJson, wrote, wroteUrl, lookup.host, generation, notice);
         }
     }
 
@@ -205,27 +224,28 @@ public final class PixiuSrvSync {
                 || SrvAdoption.KIND_REJECTED.equals(kind);
     }
 
-    private static void dropMissingNode(Preferences preferences, String json, Runnable clearNode) {
+    private static boolean dropMissingNode(Preferences preferences, String json, Runnable clearNode) {
         String selected = preferences.getPixiuNode();
         if (selected == null || selected.isEmpty()) {
-            return;
+            return false;
         }
         try {
             JSONArray array = new JSONArray(json);
             for (int i = 0; i < array.length(); i++) {
                 JSONObject node = array.optJSONObject(i);
                 if (node != null && selected.equals(node.optString("name"))) {
-                    return;
+                    return false;
                 }
             }
         } catch (Exception e) {
             Log.w(TAG, "could not read the node list", e);
-            return;
+            return false;
         }
         preferences.setPixiuNode("");
         if (clearNode != null) {
             clearNode.run();
         }
+        return true;
     }
 
     static String readManagement(Context context) {

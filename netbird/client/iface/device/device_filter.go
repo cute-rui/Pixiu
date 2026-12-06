@@ -152,6 +152,17 @@ func (d *FilteredDevice) deviceRead(bufs [][]byte, sizes []int, offset int) (n i
 	return d.TUN.Read(bufs, sizes, offset)
 }
 
+// Inject delivers one IP packet toward the host, as a packet arriving on the TUN.
+func (d *FilteredDevice) Inject(packet []byte) error {
+	if len(packet) == 0 {
+		return nil
+	}
+	buf := make([]byte, len(packet))
+	copy(buf, packet)
+	_, err := d.Write([][]byte{buf}, 0)
+	return err
+}
+
 // deviceWrite calls the underlying device Write, recovering from panics in the
 // wintun write path and converting them into errors.
 func (d *FilteredDevice) deviceWrite(bufs [][]byte, offset int) (n int, err error) {

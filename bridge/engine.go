@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
@@ -23,11 +24,15 @@ type Engine struct {
 	selected   string
 	group      string
 	running    bool
-	packets    io.Writer
+	iface      string
+	endpoints  []string
+	mergedKey  string
+	notice     string
+	packets    packetStack
 }
 
 // SetProtectFunc installs the platform hook used while fetching a subscription
-// whose URL is outside the overlay.
+// whose URL is outside the overlay, and for DIRECT dials once a node is selected.
 func (e *Engine) SetProtectFunc(fn ProtectFunc) {
 	e.mu.Lock()
 	e.protect = fn
@@ -41,6 +46,16 @@ func (e *Engine) Protect() ProtectFunc {
 	return e.protect
 }
 
+// SetUnderlay records the NetBird interface and peer public endpoints used to
+// keep mesh control traffic out of the selected proxy. It does not restart
+// the tunnel.
+func (e *Engine) SetUnderlay(iface string, endpoints []string) {
+	e.mu.Lock()
+	e.iface = iface
+	e.endpoints = append([]string(nil), endpoints...)
+	e.mu.Unlock()
+}
+
 // SetProfileDNS remembers resolvers that are not the tunnel DNS. The next
 // subscription fetch uses them so the lookup does not follow Mihomo.
 func (e *Engine) SetProfileDNS(servers []string) {
@@ -49,27 +64,20 @@ func (e *Engine) SetProfileDNS(servers []string) {
 	e.mu.Unlock()
 }
 
-// SetPacketWriter receives IP packets diverted off the system TUN.
-func (e *Engine) SetPacketWriter(w io.Writer) {
-	e.mu.Lock()
-	e.packets = w
-	e.mu.Unlock()
+// SetReturnWriter receives IP packets Mihomo writes back toward the host.
+func (e *Engine) SetReturnWriter(w io.Writer) {
+	e.packets.setReturn(w)
 }
 
 // WritePacket delivers one diverted IP packet to Mihomo.
 func (e *Engine) WritePacket(packet []byte) error {
 	e.mu.Lock()
-	w := e.packets
 	selected := e.selected
 	e.mu.Unlock()
 	if selected == "" {
 		return errors.New("mihomo exit node is not selected")
 	}
-	if w == nil {
-		return errors.New("mihomo packet writer is not set")
-	}
-	_, err := w.Write(packet)
-	return err
+	return e.packets.inject(packet)
 }
 
 // UpdateSubscription fetches one subscription and hot-reloads Mihomo.
@@ -89,6 +97,8 @@ func (e *Engine) UpdateSubscription(ctx context.Context, rawURL string) (string,
 }
 
 // ApplySubscription hot-reloads Mihomo from subscription bytes already in memory.
+// NetBird is not restarted. A selected node that disappeared is cleared and
+// recorded in TakeNotice.
 func (e *Engine) ApplySubscription(body []byte, previous string) (string, error) {
 	if err := PrepareHome(""); err != nil {
 		return "", err
@@ -97,9 +107,31 @@ func (e *Engine) ApplySubscription(body []byte, previous string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	cfg, err := config.Parse(rt.YAML)
+	if err := e.apply(rt); err != nil {
+		return "", err
+	}
+
+	if previous != "" && !e.hasNode(previous) {
+		e.stopExit("gone:" + previous)
+		return e.nodesJSON(), nil
+	}
+	if previous != "" {
+		if err := e.Select(previous); err != nil {
+			e.stopExit("unusable:" + previous + "\n" + err.Error())
+			return e.nodesJSON(), nil
+		}
+	}
+	return e.nodesJSON(), nil
+}
+
+func (e *Engine) apply(rt *Runtime) error {
+	merged, key, err := e.merged(rt.YAML)
 	if err != nil {
-		return "", fmt.Errorf("invalid subscription: %w", err)
+		return err
+	}
+	cfg, err := config.Parse(merged)
+	if err != nil {
+		return fmt.Errorf("invalid subscription: %w", err)
 	}
 	executor.ApplyConfig(cfg, true)
 
@@ -108,24 +140,22 @@ func (e *Engine) ApplySubscription(body []byte, previous string) (string, error)
 	e.group = rt.Group
 	e.running = true
 	e.selected = ""
+	e.mergedKey = key
 	e.mu.Unlock()
-
-	if previous != "" && e.hasNode(previous) {
-		if err := e.Select(previous); err != nil {
-			e.Clear()
-			return e.nodesJSON(), fmt.Errorf("selected node %s is no longer usable: %w", previous, err)
-		}
-	}
-	installDialHook(nil)
-	return e.nodesJSON(), nil
+	e.packets.stop()
+	return nil
 }
 
 // Select switches the active proxy inside the subscription group.
 // The server must be a NetBird address. The switch does not restart NetBird.
 func (e *Engine) Select(name string) error {
+	if err := e.remerge(); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	rt := e.runtime
 	group := e.group
+	protect := e.protect
 	e.mu.Unlock()
 	if rt == nil {
 		return errors.New("subscription is not loaded")
@@ -155,9 +185,13 @@ func (e *Engine) Select(name string) error {
 	if err := selector.Set(name); err != nil {
 		return err
 	}
-	installDialHook(nil)
+	if err := e.packets.start(); err != nil {
+		return err
+	}
+	installDialHook(nil, protect)
 	e.mu.Lock()
 	e.selected = name
+	e.notice = ""
 	e.mu.Unlock()
 	return nil
 }
@@ -169,9 +203,32 @@ func (e *Engine) SelectedNode() string {
 	return e.selected
 }
 
+// TakeNotice returns and clears the reason the Mihomo exit was stopped, if any.
+func (e *Engine) TakeNotice() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := e.notice
+	e.notice = ""
+	return n
+}
+
+// Logs is the recent Mihomo core log, including dial failures for the selected node.
+func (e *Engine) Logs() string {
+	return Logs()
+}
+
+// ExcludedRoutes is one public-endpoint CIDR per line. Overlay addresses are absent.
+func (e *Engine) ExcludedRoutes() string {
+	e.mu.Lock()
+	endpoints := append([]string(nil), e.endpoints...)
+	e.mu.Unlock()
+	return strings.Join(ExcludedCIDRs(endpoints), "\n")
+}
+
 // Clear stops using Mihomo as the exit. It does not select a NetBird exit node.
 func (e *Engine) Clear() {
 	clearDialHook()
+	e.packets.stop()
 	e.mu.Lock()
 	e.selected = ""
 	e.mu.Unlock()
@@ -187,6 +244,42 @@ func (e *Engine) Stop() {
 	e.running = false
 	e.runtime = nil
 	e.mu.Unlock()
+}
+
+func (e *Engine) stopExit(notice string) {
+	e.mu.Lock()
+	e.notice = notice
+	e.mu.Unlock()
+	e.Clear()
+}
+
+func (e *Engine) remerge() error {
+	e.mu.Lock()
+	rt := e.runtime
+	key := e.underlayKeyLocked()
+	changed := rt != nil && key != e.mergedKey
+	e.mu.Unlock()
+	if !changed {
+		return nil
+	}
+	return e.apply(rt)
+}
+
+func (e *Engine) merged(yaml []byte) ([]byte, string, error) {
+	e.mu.Lock()
+	iface := e.iface
+	endpoints := append([]string(nil), e.endpoints...)
+	key := e.underlayKeyLocked()
+	e.mu.Unlock()
+	out, err := MergeRuntime(yaml, iface, endpoints)
+	if err != nil {
+		return nil, "", err
+	}
+	return out, key, nil
+}
+
+func (e *Engine) underlayKeyLocked() string {
+	return e.iface + "\n" + strings.Join(e.endpoints, "\n")
 }
 
 func (e *Engine) hasNode(name string) bool {

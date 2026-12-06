@@ -31,6 +31,7 @@ func (c *Client) SetPixiuHome(dir string) error {
 // PixiuUpdateSubscription fetches the single Mihomo subscription and returns
 // a JSON node list. Mihomo hot-reloads; NetBird is not restarted.
 func (c *Client) PixiuUpdateSubscription(url string) (string, error) {
+	c.pushPixiuUnderlay()
 	return pixiu.UpdateSubscription(context.Background(), url)
 }
 
@@ -42,11 +43,65 @@ func (c *Client) PixiuDiscoverSubscription(managementURL, dnsServers string) (st
 }
 
 // PixiuSelectNode switches the Mihomo exit to name.
+// The NetBird engine keeps running; only the Mihomo outbound changes.
 func (c *Client) PixiuSelectNode(name string) error {
+	c.pushPixiuUnderlay()
 	return pixiu.SelectNode(name)
 }
 
 // PixiuClearNode disables the Mihomo exit without selecting a NetBird exit node.
 func (c *Client) PixiuClearNode() {
 	pixiu.ClearNode()
+}
+
+// PixiuExitNotice is why the last reload stopped the Mihomo exit, or empty.
+// The value is cleared by the call.
+func (c *Client) PixiuExitNotice() string {
+	return pixiu.ExitNotice()
+}
+
+// PixiuLogs is the Mihomo core log while that exit is loaded, one event per line.
+func (c *Client) PixiuLogs() string {
+	return pixiu.Logs()
+}
+
+// PixiuExcludedRoutes is one public peer endpoint CIDR per line.
+// Overlay addresses are not included.
+func (c *Client) PixiuExcludedRoutes() string {
+	return pixiu.ExcludedRoutes()
+}
+
+func (c *Client) pushPixiuUnderlay() {
+	pixiu.SetUnderlay(c.pixiuInterface(), c.pixiuEndpoints())
+}
+
+func (c *Client) pixiuInterface() string {
+	cc := c.getConnectClient()
+	if cc == nil {
+		return ""
+	}
+	engine := cc.Engine()
+	if engine == nil {
+		return ""
+	}
+	return engine.WgInterfaceName()
+}
+
+func (c *Client) pixiuEndpoints() []string {
+	if c.recorder == nil {
+		return nil
+	}
+	full := c.recorder.GetFullStatus()
+	out := make([]string, 0, len(full.Peers)*3+len(full.Relays))
+	for _, peer := range full.Peers {
+		out = append(out,
+			peer.LocalIceCandidateEndpoint,
+			peer.RemoteIceCandidateEndpoint,
+			peer.RelayServerAddress,
+		)
+	}
+	for _, relay := range full.Relays {
+		out = append(out, relay.URI)
+	}
+	return out
 }

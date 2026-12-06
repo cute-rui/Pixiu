@@ -75,6 +75,11 @@ public class VPNService extends android.net.VpnService {
         var iFaceDiscover = new IFaceDiscover();
 
         listener = this::queueTUNRenewal;
+        IFace.setMihomoRouteRefresh(() -> {
+            if (IFace.mihomoDefaultRoute) {
+                queueTUNRenewal(true);
+            }
+        });
 
         notifier = new NetworkChangeNotifier(this);
         notifier.addRouteChangeListener(listener);
@@ -214,6 +219,7 @@ public class VPNService extends android.net.VpnService {
     private void clearPixiuNode() {
         engineRunner.pixiuClearNode();
         IFace.setMihomoDefaultRoute(false);
+        IFace.setMihomoExcludedRoutes("");
         queueTUNRenewal(true);
     }
 
@@ -455,8 +461,10 @@ public class VPNService extends android.net.VpnService {
 
         public void pixiuSelectNode(String name) throws Exception {
             engineRunner.pixiuSelectNode(name);
-            IFace.setMihomoDefaultRoute(true);
-            queueTUNRenewal(true);
+        }
+
+        public String pixiuLogs() {
+            return engineRunner.pixiuLogs();
         }
 
         public void pixiuClearNode() {

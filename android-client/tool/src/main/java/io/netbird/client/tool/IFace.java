@@ -3,6 +3,7 @@ package io.netbird.client.tool;
 
 import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
+import android.net.IpPrefix;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -11,8 +12,14 @@ import android.os.ParcelFileDescriptor;
 import android.system.OsConstants;
 import android.util.Log;
 
+import androidx.annotation.RequiresApi;
+
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
 import io.netbird.gomobile.android.TunAdapter;
@@ -27,8 +34,33 @@ class IFace implements TunAdapter {
     /** When true, createTun installs 0.0.0.0/0 and ::/0 without selectRoute. */
     static volatile boolean mihomoDefaultRoute;
 
+    /** Public peer endpoints, one CIDR per entry. Overlay prefixes are not listed. */
+    static volatile List<String> mihomoExcludedRoutes = Collections.emptyList();
+
+    /** Renews the TUN after the exclude list changes while Mihomo owns the default route. */
+    static volatile Runnable mihomoRouteRefresh;
+
     static void setMihomoDefaultRoute(boolean enabled) {
         mihomoDefaultRoute = enabled;
+    }
+
+    static void setMihomoRouteRefresh(Runnable refresh) {
+        mihomoRouteRefresh = refresh;
+    }
+
+    static void setMihomoExcludedRoutes(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            mihomoExcludedRoutes = Collections.emptyList();
+            return;
+        }
+        List<String> out = new ArrayList<>();
+        for (String line : text.split("\n")) {
+            String cidr = line.trim();
+            if (!cidr.isEmpty()) {
+                out.add(cidr);
+            }
+        }
+        mihomoExcludedRoutes = Collections.unmodifiableList(out);
     }
 
     public IFace(VPNService vpnService) {
@@ -97,6 +129,9 @@ class IFace implements TunAdapter {
         for (Route r : routes) {
             builder.addRoute(r.addr, r.prefixLength);
             Log.d(LOGTAG, "add route: "+r.addr+"/"+r.prefixLength);
+        }
+        if (mihomoDefaultRoute && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            excludePublicEndpoints(builder);
         }
 
         applyAppFilter(builder);
@@ -241,6 +276,24 @@ class IFace implements TunAdapter {
             boolean v6 = "::".equals(route.addr) && route.prefixLength == 0;
             if (v4 || v6) {
                 it.remove();
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private static void excludePublicEndpoints(VpnService.Builder builder) {
+        for (String cidr : mihomoExcludedRoutes) {
+            int slash = cidr.indexOf('/');
+            if (slash <= 0 || slash == cidr.length() - 1) {
+                continue;
+            }
+            try {
+                InetAddress address = InetAddress.getByName(cidr.substring(0, slash));
+                int bits = Integer.parseInt(cidr.substring(slash + 1));
+                builder.excludeRoute(new IpPrefix(address, bits));
+                Log.d(LOGTAG, "exclude route: " + cidr);
+            } catch (Exception e) {
+                Log.w(LOGTAG, "exclude route " + cidr, e);
             }
         }
     }

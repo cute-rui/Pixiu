@@ -36,6 +36,9 @@ public interface ServiceAccessor {
     void pixiuSelectNode(String name) throws Exception;
     void pixiuClearNode();
 
+    /** Mihomo core log, or empty when the service is not bound. */
+    String pixiuLogs();
+
     void addRouteChangeListener(RouteChangeListener listener);
     void removeRouteChangeListener(RouteChangeListener listener);
 
