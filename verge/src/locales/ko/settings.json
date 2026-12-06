@@ -440,6 +440,7 @@
       "title": "새 버전 v{{version}}",
       "actions": {
         "goToRelease": "릴리스 페이지로 이동",
+        "download": "다운로드",
         "update": "업데이트"
       },
       "messages": {

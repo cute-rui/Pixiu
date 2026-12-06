@@ -440,6 +440,7 @@
       "title": "New Version v{{version}}",
       "actions": {
         "goToRelease": "Ir a la página de lanzamiento",
+        "download": "Descargar",
         "update": "Actualizar"
       },
       "messages": {

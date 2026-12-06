@@ -11,6 +11,7 @@ export default defineConfig({
   },
   define: {
     OS_PLATFORM: `"${process.platform}"`,
+    OS_ARCH: `"${process.arch}"`,
   },
   test: {
     include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],

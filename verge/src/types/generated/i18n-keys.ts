@@ -737,6 +737,7 @@ export const translationKeys = [
   'settings.modals.misc.options.autoLogClean.retainDays',
   'settings.modals.update.title',
   'settings.modals.update.actions.goToRelease',
+  'settings.modals.update.actions.download',
   'settings.modals.update.actions.update',
   'settings.modals.update.messages.breakChangeError',
   'settings.modals.update.messages.available',

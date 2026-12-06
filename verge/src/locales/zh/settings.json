@@ -440,6 +440,7 @@
       "title": "新版本 v{{version}}",
       "actions": {
         "goToRelease": "前往发布页",
+        "download": "下载",
         "update": "更新"
       },
       "messages": {

@@ -440,6 +440,7 @@
       "title": "New Version v{{version}}",
       "actions": {
         "goToRelease": "Pergi ke Halaman Rilis",
+        "download": "Unduh",
         "update": "Perbarui"
       },
       "messages": {

@@ -440,6 +440,7 @@
       "title": "New Version v{{version}}",
       "actions": {
         "goToRelease": "リリースページに移動",
+        "download": "ダウンロード",
         "update": "更新"
       },
       "messages": {

@@ -440,6 +440,7 @@
       "title": "Yeni Sürüm v{{version}}",
       "actions": {
         "goToRelease": "Sürüm Sayfasına Git",
+        "download": "İndir",
         "update": "Güncelle"
       },
       "messages": {

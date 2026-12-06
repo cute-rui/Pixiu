@@ -1,5 +1,4 @@
 import { alpha, Box, Button, LinearProgress } from '@mui/material'
-import type { Update } from '@tauri-apps/plugin-updater'
 import { useLockFn } from 'ahooks'
 import type { Ref } from 'react'
 import { lazy, Suspense, useImperativeHandle, useMemo, useState } from 'react'
@@ -8,15 +7,7 @@ import type { Options as ReactMarkdownOptions } from 'react-markdown'
 
 import { BaseDialog, DialogRef } from '@/components/base'
 import { useUpdate } from '@/hooks/use-update'
-import type { DownloadEvent } from '@/services/bindings'
-import {
-  cancelUpdateDownload,
-  installUpdate,
-  restartApp,
-} from '@/services/cmds'
-import { mutate } from '@/services/mutate'
 import { showNotice } from '@/services/notice-service'
-import { useSetUpdateState, useUpdateState } from '@/services/states'
 import { openExternalUrl } from '@/utils/open-external-url'
 
 type MarkdownNode = {
@@ -171,34 +162,15 @@ export function UpdateViewer({ ref }: { ref?: Ref<DialogRef> }) {
   const { t, i18n } = useTranslation()
 
   const [open, setOpen] = useState(false)
-  const updateState = useUpdateState()
-  const setUpdateState = useSetUpdateState()
 
-  const { updateInfo: detectedUpdate, checkUpdate } = useUpdate()
-  const [refreshedUpdate, setRefreshedUpdate] = useState<Update | null>()
-  const updateInfo =
-    refreshedUpdate === undefined ? detectedUpdate : refreshedUpdate
-
-  const [download, setDownload] = useState({
-    downloaded: 0,
-    total: 0,
-  })
-  const { downloaded, total } = download
+  const { updateInfo } = useUpdate()
 
   const openUrlWithNotice = (url: string) => {
     void openExternalUrl(url).catch(showNotice.error)
   }
 
-  const progress = useMemo(() => {
-    if (total <= 0) return 0
-    return Math.min((downloaded / total) * 100, 100)
-  }, [downloaded, total])
-
   useImperativeHandle(ref, () => ({
-    open: () => {
-      setRefreshedUpdate(undefined)
-      setOpen(true)
-    },
+    open: () => setOpen(true),
     close: () => setOpen(false),
   }))
 
@@ -228,70 +200,9 @@ export function UpdateViewer({ ref }: { ref?: Ref<DialogRef> }) {
     return updateInfo?.body
   }, [activeLanguage, t, updateInfo])
 
-  const breakChangeFlag = useMemo(() => {
-    if (!updateInfo?.body) {
-      return false
-    }
-    return updateInfo?.body.toLowerCase().includes('break change')
-  }, [updateInfo])
-
-  const onUpdate = useLockFn(async () => {
-    if (!updateInfo?.body) return
-    if (breakChangeFlag) {
-      showNotice.error('settings.modals.update.messages.breakChangeError')
-      return
-    }
-    if (updateState) return
-    setUpdateState(true)
-    setDownload({ downloaded: 0, total: 0 })
-
-    const onDownloadEvent = (event: DownloadEvent) => {
-      if (event.event === 'Started') {
-        setDownload({ downloaded: 0, total: event.data.contentLength ?? 0 })
-      } else if (event.event === 'Progress') {
-        setDownload((prev) => ({
-          ...prev,
-          downloaded: prev.downloaded + event.data.chunkLength,
-        }))
-      } else if (event.event === 'Finished') {
-        setDownload((prev) => ({
-          ...prev,
-          total: prev.total || prev.downloaded,
-        }))
-      }
-    }
-
-    try {
-      const result = await mutate(
-        () => installUpdate(updateInfo.version, onDownloadEvent),
-        {
-          id: 'install-app-update',
-          errorNotice: false,
-        },
-      )
-      if (result.ok && result.value === 'update_changed') {
-        const { data } = await checkUpdate()
-        setRefreshedUpdate(data)
-        if (data) {
-          showNotice.info('settings.modals.update.messages.available')
-        } else {
-          setOpen(false)
-          showNotice.info(
-            'settings.components.verge.advanced.notifications.latestVersion',
-          )
-        }
-      } else if (result.ok && result.value === 'installed') {
-        await mutate(() => restartApp(), {
-          id: 'restart-app',
-          errorNotice: false,
-        })
-      }
-    } catch (err: any) {
-      showNotice.error(err)
-    } finally {
-      setUpdateState(false)
-      setDownload({ downloaded: 0, total: 0 })
-    }
+  const onDownload = useLockFn(async () => {
+    if (!updateInfo?.downloadUrl) return
+    openUrlWithNotice(updateInfo.downloadUrl)
   })
 
   return (
@@ -325,9 +236,8 @@ export function UpdateViewer({ ref }: { ref?: Ref<DialogRef> }) {
             size="small"
             sx={{ whiteSpace: 'nowrap' }}
             onClick={() => {
-              openUrlWithNotice(
-                `https://github.com/cute-rui/Pixiu/releases/tag/v${updateInfo?.version}`,
-              )
+              if (!updateInfo?.releaseUrl) return
+              openUrlWithNotice(updateInfo.releaseUrl)
             }}
           >
             {t('settings.modals.update.actions.goToRelease')}
@@ -342,19 +252,11 @@ export function UpdateViewer({ ref }: { ref?: Ref<DialogRef> }) {
         flexDirection: 'column',
         pb: 1,
       }}
-      okBtn={t('settings.modals.update.actions.update')}
+      okBtn={t('settings.modals.update.actions.download')}
       cancelBtn={t('shared.actions.cancel')}
       onClose={() => setOpen(false)}
-      onCancel={() => {
-        if (updateState) {
-          void mutate(() => cancelUpdateDownload(), {
-            id: 'cancel-update-download',
-            errorNotice: false,
-          }).catch(showNotice.error)
-        }
-        setOpen(false)
-      }}
-      onOk={onUpdate}
+      onCancel={() => setOpen(false)}
+      onOk={onDownload}
     >
       <Box
         sx={{
@@ -472,6 +374,11 @@ export function UpdateViewer({ ref }: { ref?: Ref<DialogRef> }) {
           },
         }}
       >
+        {updateInfo?.assetName && (
+          <Box component="p" sx={{ mt: 0, mb: 1, fontWeight: 600 }}>
+            {updateInfo.assetName}
+          </Box>
+        )}
         {open && (
           <Suspense fallback={<LinearProgress />}>
             <LazyReactMarkdown
@@ -558,13 +465,6 @@ export function UpdateViewer({ ref }: { ref?: Ref<DialogRef> }) {
           </Suspense>
         )}
       </Box>
-      {updateState && (
-        <LinearProgress
-          variant={total > 0 ? 'determinate' : 'indeterminate'}
-          value={progress}
-          sx={{ mt: 1 }}
-        />
-      )}
     </BaseDialog>
   )
 }

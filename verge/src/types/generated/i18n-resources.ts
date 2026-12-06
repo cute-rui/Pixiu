@@ -1300,6 +1300,7 @@ export interface TranslationResources {
         }
         update: {
           actions: {
+            download: string
             goToRelease: string
             update: string
           }

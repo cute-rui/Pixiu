@@ -12,6 +12,7 @@ type Platform =
   | 'netbsd'
 
 declare const OS_PLATFORM: Platform
+declare const OS_ARCH: string
 
 type ValidationOutcome = import('@/services/bindings').ValidationOutcome
 
