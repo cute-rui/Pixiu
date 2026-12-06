@@ -18,6 +18,8 @@ import androidx.navigation.fragment.NavHostFragment;
 
 import io.netbird.client.R;
 import io.netbird.client.databinding.FragmentSettingsBinding;
+import io.netbird.client.update.AndroidReleaseUpdate;
+import io.netbird.client.update.AndroidUpdateMonitor;
 import io.netbird.client.tool.MDMBridge;
 import io.netbird.client.tool.MDMRestrictions;
 import io.netbird.client.tool.Profile;
@@ -31,6 +33,7 @@ public class SettingsFragment extends Fragment {
     private static final String DOCS_URL = "https://docs.netbird.io";
 
     private FragmentSettingsBinding binding;
+    private final AndroidUpdateMonitor.Listener updateListener = this::showAndroidUpdate;
 
     @Nullable
     @Override
@@ -80,6 +83,8 @@ public class SettingsFragment extends Fragment {
         });
 
         setVersionText();
+        binding.updateAvailable.setOnClickListener(v ->
+                AndroidUpdateMonitor.openDownload(requireContext(), AndroidUpdateMonitor.current()));
 
         // After the listeners above: locking a row takes its listener away.
         applyMDMPolicy();
@@ -108,10 +113,35 @@ public class SettingsFragment extends Fragment {
     }
 
     @Override
+    public void onStart() {
+        super.onStart();
+        AndroidUpdateMonitor.addListener(updateListener);
+        showAndroidUpdate(AndroidUpdateMonitor.current());
+    }
+
+    @Override
+    public void onStop() {
+        AndroidUpdateMonitor.removeListener(updateListener);
+        super.onStop();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         updateActiveProfileName();
         binding.currentLanguageName.setText(LanguagePickerSheet.currentLanguageLabel(requireContext()));
+    }
+
+    private void showAndroidUpdate(AndroidReleaseUpdate.Offer offer) {
+        if (binding == null) {
+            return;
+        }
+        if (offer == null) {
+            binding.updateAvailable.setVisibility(View.GONE);
+            return;
+        }
+        binding.updateAvailable.setText(getString(R.string.update_available_link, offer.version));
+        binding.updateAvailable.setVisibility(View.VISIBLE);
     }
 
     @Override

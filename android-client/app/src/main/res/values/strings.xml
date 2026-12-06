@@ -344,4 +344,10 @@
     <string name="mdm_managed_setting_keys">This setting is managed by your organization and cannot be changed. (%s)</string>
     <string name="mdm_routes_managed">Network routes are managed by your organization</string>
     <string name="mdm_policy_applied">NetBird configuration was updated by your IT policy.</string>
+
+    <string name="update_available_title">Update available</string>
+    <string name="update_available_message">A newer Android build is available: %1$s. The APK opens in your browser. Pixiu does not install it.</string>
+    <string name="update_download">Download APK</string>
+    <string name="update_later">Not now</string>
+    <string name="update_available_link">Update available: %1$s. Download APK</string>
 </resources>

@@ -109,7 +109,22 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleRelease bundleRelease
+        run: |
+          set -euo pipefail
+          # versionName matches versioned prerelease tags (2.6.0-<sha>).
+          # versionCode stays version.properties; this step does not pass -PversionCode.
+          version=$(python3 -c 'import json; print(json.load(open("../verge/package.json"))["version"])')
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "desktop version is not MAJOR.MINOR.PATCH: ${version}" >&2
+            exit 1
+          fi
+          full=$(git -C .. rev-parse HEAD)
+          short=$(printf '%s' "$full" | cut -c1-7)
+          if ! printf '%s\n' "$short" | grep -Eq '^[0-9a-f]{7}$'; then
+            echo "commit is not a hex sha" >&2
+            exit 1
+          fi
+          ./gradlew --no-daemon assembleRelease bundleRelease -PversionName="${version}-${short}"
       - name: stage release artifacts
         shell: bash
         run: |

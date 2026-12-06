@@ -27,6 +27,49 @@ fun firstSet(vararg names: String): String? {
     return null
 }
 
+fun pixiuGitRoot(start: File): File? {
+    var dir: File? = start
+    while (dir != null) {
+        if (File(dir, ".git").exists()) {
+            return dir
+        }
+        dir = dir.parentFile
+    }
+    return null
+}
+
+fun pixiuGit(root: File, vararg args: String): String? {
+    return try {
+        val command = mutableListOf("git", "-C", root.absolutePath, *args)
+        val process = ProcessBuilder(command)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        val text = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        val finished = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            null
+        } else if (process.exitValue() == 0 && text.isNotEmpty()) {
+            text
+        } else {
+            null
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+val pixiuGitRootDir = pixiuGitRoot(rootProject.projectDir)
+val pixiuGitSha = (pixiuGitRootDir?.let { pixiuGit(it, "rev-parse", "HEAD") }
+    ?: System.getenv("GITHUB_SHA"))
+    ?.trim()
+    ?.lowercase()
+    ?.takeIf { it.matches(Regex("^[0-9a-f]{7,40}$")) }
+    ?: ""
+val pixiuGitCommitUnix = pixiuGitRootDir?.let {
+    pixiuGit(it, "show", "-s", "--format=%ct", "HEAD")
+}?.toLongOrNull() ?: 0L
+
 android {
     signingConfigs {
         create("release") {
@@ -57,6 +100,8 @@ android {
         targetSdk = rootProject.extra["targetSdkVersion"] as Int
         versionCode = rootProject.extra["appVersionCode"] as Int
         versionName = rootProject.extra["appVersionName"] as String
+        buildConfigField("String", "PIXIU_GIT_SHA", "\"$pixiuGitSha\"")
+        buildConfigField("long", "PIXIU_GIT_COMMIT_UNIX", "${pixiuGitCommitUnix}L")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["timeout_msec"] = "3600000"
@@ -79,6 +124,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 }
 

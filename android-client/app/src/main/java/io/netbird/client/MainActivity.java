@@ -58,6 +58,8 @@ import io.netbird.client.tool.ServiceStateListener;
 import io.netbird.client.tool.SessionEventListener;
 import io.netbird.client.tool.VPNService;
 import io.netbird.client.ui.PreferenceUI;
+import io.netbird.client.update.AndroidReleaseUpdate;
+import io.netbird.client.update.AndroidUpdateMonitor;
 import io.netbird.client.ui.home.Resource;
 import io.netbird.client.ui.ssh.SshSessionManager;
 import io.netbird.gomobile.android.Android;
@@ -124,6 +126,11 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
     private String lastFqdn = null;
     private String lastIp = null;
     private long lastPeersCount = 0;
+
+    private boolean updateResumed;
+    private AlertDialog updateDialog;
+    private String visibleUpdateSha = "";
+    private final AndroidUpdateMonitor.Listener updateListener = this::onAndroidUpdate;
 
     private final ServiceConnection serviceIPC = new ServiceConnection() {
 
@@ -412,6 +419,8 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
     public void onStart() {
         super.onStart();
         Log.d(LOGTAG, "onStart");
+        AndroidUpdateMonitor.addListener(updateListener);
+        AndroidUpdateMonitor.onLaunch(this);
         startService();
     }
 
@@ -464,6 +473,7 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
 
     @Override
     protected void onPause() {
+        updateResumed = false;
         super.onPause();
         if (mdmPolicyReceiver != null) {
             unregisterReceiver(mdmPolicyReceiver);
@@ -474,6 +484,8 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
     @Override
     protected void onResume() {
         super.onResume();
+        updateResumed = true;
+        presentUpdate(AndroidUpdateMonitor.current());
         // Profiles are switched and deleted from a fragment, which reports
         // neither, so re-read the active one whenever we come back into view.
         syncSshSessionProfile();
@@ -569,6 +581,7 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
     @Override
     protected void onStop() {
         super.onStop();
+        AndroidUpdateMonitor.removeListener(updateListener);
         Log.d(LOGTAG, "onStop");
         if (urlOpener instanceof CustomTabURLOpener && ((CustomTabURLOpener) urlOpener).isOpened()) {
             return; // Keep service alive for SSO custom tab
@@ -588,9 +601,49 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
         }
     }
 
+    private void onAndroidUpdate(AndroidReleaseUpdate.Offer offer) {
+        presentUpdate(offer);
+    }
+
+    private void presentUpdate(AndroidReleaseUpdate.Offer offer) {
+        if (!updateResumed || isFinishing()) {
+            return;
+        }
+        if (updateDialog != null && updateDialog.isShowing()) {
+            if (offer != null && AndroidReleaseUpdate.sameCommit(visibleUpdateSha, offer.sha)) {
+                return;
+            }
+            updateDialog.setOnCancelListener(null);
+            updateDialog.dismiss();
+            updateDialog = null;
+        }
+        if (offer == null || AndroidUpdateMonitor.alreadyAnnounced(offer.sha)) {
+            return;
+        }
+        updateDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.update_available_title)
+                .setMessage(getString(R.string.update_available_message, offer.version))
+                .setPositiveButton(R.string.update_download, (dialog, which) -> {
+                    AndroidUpdateMonitor.markAnnounced(offer.sha);
+                    AndroidUpdateMonitor.openDownload(this, offer);
+                })
+                .setNegativeButton(R.string.update_later, (dialog, which) ->
+                        AndroidUpdateMonitor.markAnnounced(offer.sha))
+                .setOnCancelListener(dialog -> AndroidUpdateMonitor.markAnnounced(offer.sha))
+                .create();
+        visibleUpdateSha = offer.sha;
+        updateDialog.show();
+        AndroidUpdateMonitor.markAnnounced(offer.sha);
+    }
+
     @Override
     protected  void onDestroy() {
         super.onDestroy();
+        if (updateDialog != null) {
+            updateDialog.setOnCancelListener(null);
+            updateDialog.dismiss();
+            updateDialog = null;
+        }
 
         if (sshClientFactory != null) {
             SshSessionManager.get().clearClientFactory(sshClientFactory);
