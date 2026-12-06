@@ -45,7 +45,7 @@ func (e *Engine) Protect() ProtectFunc {
 // subscription fetch uses them so the lookup does not follow Mihomo.
 func (e *Engine) SetProfileDNS(servers []string) {
 	e.mu.Lock()
-	e.profileDNS = append([]string(nil), servers...)
+	e.profileDNS = usableDNS(servers)
 	e.mu.Unlock()
 }
 
@@ -78,7 +78,7 @@ func (e *Engine) UpdateSubscription(ctx context.Context, rawURL string) (string,
 	e.mu.Lock()
 	protect := e.protect
 	prev := e.selected
-	dnsServers := append([]string(nil), e.profileDNS...)
+	dnsServers := usableDNS(e.profileDNS)
 	e.mu.Unlock()
 
 	body, err := fetchSubscription(ctx, rawURL, protect, nil, dnsServers)

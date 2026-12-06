@@ -387,7 +387,13 @@ func queryName(ctx context.Context, name string, qtype uint16, servers []string,
 	}
 	var last error
 	for _, server := range servers {
-		buf, err := exchange(ctx, server, packet, protect)
+		// Android LinkProperties reports a resolver as a bare IP. Dial requires a port.
+		normalized, ok := normalizeDNS(server)
+		if !ok {
+			last = fmt.Errorf("DNS server %s is not usable", server)
+			continue
+		}
+		buf, err := exchange(ctx, normalized, packet, protect)
 		if err != nil {
 			last = err
 			continue

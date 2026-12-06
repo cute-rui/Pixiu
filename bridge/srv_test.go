@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -182,6 +183,25 @@ func TestDiscoverIPManagementMatchesMissing(t *testing.T) {
 	result := DiscoverProfile(context.Background(), "https://100.64.1.1", []string{"8.8.8.8"}, nil)
 	if result.Kind != kindMissing || result.URL != "" {
 		t.Fatalf("result %+v", result)
+	}
+}
+
+func TestUsableDNSAddsPortToBareResolver(t *testing.T) {
+	got := usableDNS([]string{"192.168.0.1", "192.168.0.1:5353"})
+	want := []string{"192.168.0.1:53", "192.168.0.1:5353"}
+	if len(got) != len(want) {
+		t.Fatalf("got %#v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %#v", got)
+		}
+	}
+	if _, err := net.ResolveUDPAddr("udp", "192.168.0.1"); err == nil || !strings.Contains(err.Error(), "missing port") {
+		t.Fatalf("bare resolver should not be a dial address: %v", err)
+	}
+	if _, err := net.ResolveUDPAddr("udp", got[0]); err != nil {
+		t.Fatal(err)
 	}
 }
 
