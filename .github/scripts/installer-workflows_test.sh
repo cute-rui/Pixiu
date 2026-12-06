@@ -96,6 +96,14 @@ cat >"$bin/gh" <<'EOF'
 #!/bin/sh
 printf '%s\0' "$@" >> "${GH_ARGS_NUL:?}"
 case " $* " in
+  *"targetCommitish"*)
+    if [ "${FAKE_RELEASE_EXISTS:-0}" != "1" ]; then
+      echo "release not found" >&2
+      exit 1
+    fi
+    printf '%s\n' "${FAKE_RELEASE_SHA:-${FAKE_MAIN_SHA:?}}"
+    exit 0
+    ;;
   *" --json "*)
     printf 'https://github.com/cute-rui/Pixiu/releases/tag/prerelease\ttrue\tfalse\tfalse\t%s\n' "${FAKE_MAIN_SHA:?}"
     exit 0
@@ -134,6 +142,9 @@ if [ "$1" = "release" ] && [ "$2" = "delete" ]; then
   exit 0
 fi
 if [ "$1" = "release" ] && [ "$2" = "create" ]; then
+  exit 0
+fi
+if [ "$1" = "release" ] && [ "$2" = "upload" ]; then
   exit 0
 fi
 echo "unexpected gh invocation: $*" >&2
@@ -192,7 +203,20 @@ printf 'v' >"$assets/pixiu-android-armeabi-v7a.apk"
 printf 'x' >"$assets/pixiu-android-x86_64.apk"
 printf 'i' >"$assets/pixiu-android-x86.apk"
 
-FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$assets"
+FAKE_RELEASE_EXISTS=1 FAKE_RELEASE_SHA=abc123 FAKE_MAIN_SHA=abc123 run_publish "$assets"
+if has_arg "delete" || has_arg "create"; then
+  echo "FAIL: same commit should attach, not replace" >&2
+  fail=1
+fi
+assert_ok has_arg "upload"
+assert_ok has_arg "--clobber"
+assert_ok has_arg_suffix "/Pixiu_2.6.0_amd64.deb"
+assert_ok has_arg_suffix "/pixiu-android-arm64-v8a.apk"
+assert_ok has_arg_suffix "/pixiu-android-armeabi-v7a.apk"
+assert_ok has_arg_suffix "/pixiu-android-x86_64.apk"
+assert_ok has_arg_suffix "/pixiu-android-x86.apk"
+
+FAKE_RELEASE_EXISTS=1 FAKE_RELEASE_SHA=oldsha FAKE_MAIN_SHA=abc123 run_publish "$assets"
 assert_ok has_arg "delete"
 assert_ok has_arg "--cleanup-tag"
 assert_ok has_arg "create"
@@ -202,17 +226,13 @@ assert_ok has_arg "--target"
 assert_ok has_arg "abc123"
 assert_ok has_arg "prerelease"
 assert_ok has_arg "Pixiu main prerelease"
-assert_ok has_arg_suffix "/Pixiu_2.6.0_amd64.deb"
-assert_ok has_arg_suffix "/pixiu-android-arm64-v8a.apk"
-assert_ok has_arg_suffix "/pixiu-android-armeabi-v7a.apk"
-assert_ok has_arg_suffix "/pixiu-android-x86_64.apk"
-assert_ok has_arg_suffix "/pixiu-android-x86.apk"
 
 FAKE_RELEASE_EXISTS=0 FAKE_MAIN_SHA=abc123 run_publish "$assets"
-if has_arg "delete"; then
-  echo "FAIL: delete ran when no release existed" >&2
+if has_arg "delete" || has_arg "upload"; then
+  echo "FAIL: a new release should only be created" >&2
   fail=1
 fi
+assert_ok has_arg "create"
 
 FAKE_MAIN_SHA=newer run_publish "$assets"
 if has_arg "delete" || has_arg "create"; then
@@ -259,35 +279,26 @@ if has_arg "delete"; then
   fail=1
 fi
 
-drop_arm64="$tmp/drop-arm64"
-cp -a "$assets/." "$drop_arm64/"
-rm -f "$drop_arm64/pixiu-android-arm64-v8a.apk"
-set +e
-FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$drop_arm64"
-dropped=$?
-set -e
-if [ "$dropped" -eq 0 ]; then
-  echo "FAIL: a missing arm64 apk should fail" >&2
+android_only="$tmp/android-only"
+mkdir -p "$android_only"
+printf 'k' >"$android_only/pixiu-android-arm64-v8a.apk"
+printf 'v' >"$android_only/pixiu-android-armeabi-v7a.apk"
+printf 'x' >"$android_only/pixiu-android-x86_64.apk"
+printf 'i' >"$android_only/pixiu-android-x86.apk"
+FAKE_RELEASE_EXISTS=0 FAKE_MAIN_SHA=abc123 run_publish "$android_only"
+if has_arg "delete" || has_arg "upload"; then
+  echo "FAIL: the first finished build should open the prerelease" >&2
   fail=1
 fi
-if has_arg "delete"; then
-  echo "FAIL: a missing arm64 apk deleted the release" >&2
-  fail=1
-fi
+assert_ok has_arg "create"
+assert_ok has_arg_suffix "/pixiu-android-arm64-v8a.apk"
 
-rm -f "$assets/Pixiu_2.6.0_aarch64.dmg"
-set +e
-FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$assets"
-incomplete=$?
-set -e
-if [ "$incomplete" -eq 0 ]; then
-  echo "FAIL: incomplete assets should fail" >&2
+FAKE_RELEASE_EXISTS=1 FAKE_RELEASE_SHA=abc123 FAKE_MAIN_SHA=abc123 run_publish "$android_only"
+if has_arg "delete" || has_arg "create"; then
+  echo "FAIL: a later build should only attach" >&2
   fail=1
 fi
-if has_arg "delete"; then
-  echo "FAIL: incomplete assets deleted the release" >&2
-  fail=1
-fi
+assert_ok has_arg "upload"
 
 dup="$tmp/dup"
 mkdir -p "$dup/a" "$dup/b"

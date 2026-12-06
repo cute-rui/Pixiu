@@ -3,6 +3,7 @@ name: prerelease
 # One rolling prerelease for main. Not a stable release and not Latest.
 # Tag: prerelease
 # Title: Pixiu main prerelease
+# Each build attaches its files as soon as it finishes. The first one opens the release.
 on:
   workflow_dispatch:
   push:
@@ -27,11 +28,13 @@ jobs:
           echo "prerelease packages the main branch. Run this workflow on main." >&2
           exit 1
 
+  # Each called workflow attaches its own files as soon as that build
+  # finishes. The first one opens the prerelease.
   desktop:
     name: desktop
     needs: main
     permissions:
-      contents: read
+      contents: write
       actions: write
     uses: ./.github/workflows/verge.yml
     secrets: inherit
@@ -40,7 +43,7 @@ jobs:
     name: cli
     needs: main
     permissions:
-      contents: read
+      contents: write
       actions: write
     uses: ./.github/workflows/go.yml
 
@@ -49,7 +52,7 @@ jobs:
     name: android
     needs: main
     permissions:
-      contents: read
+      contents: write
       actions: write
     uses: ./.github/workflows/android.yml
     secrets:
@@ -57,25 +60,3 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
-  publish:
-    name: publish prerelease
-    needs: [desktop, cli, android]
-    if: success() && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-      - name: test prerelease publisher
-        run: bash .github/scripts/installer-workflows_test.sh
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: pixiu-*
-          path: release-assets
-          merge-multiple: true
-      - name: publish rolling prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-rolling-prerelease.sh release-assets

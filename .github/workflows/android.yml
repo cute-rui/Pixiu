@@ -29,7 +29,7 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -154,3 +154,8 @@ jobs:
             dist/pixiu-android-x86.apk
           if-no-files-found: error
           compression-level: 0
+      - name: attach prerelease
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_call'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-rolling-prerelease.sh dist

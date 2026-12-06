@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Replace the single rolling prerelease for main.
+# Attach whatever just finished to the rolling prerelease for main.
 # Tag: prerelease
 # Title: Pixiu main prerelease
-# The tag is recreated on the packaged commit. This is not a stable release
-# and is not marked Latest. Branch history is not rewritten.
+# The first build of a commit opens the prerelease. Later builds add their
+# files. A new commit replaces the previous prerelease. This is not Latest.
+# Branch history is not rewritten.
 set -euo pipefail
 
 assets="${1:?asset directory is required}"
@@ -59,33 +60,6 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 missing=0
-require_glob() {
-  local pattern="$1"
-  local found=0
-  local path base
-  for path in "${files[@]}"; do
-    base=$(basename "$path")
-    # shellcheck disable=SC2254
-    case "$base" in
-      $pattern) found=1 ;;
-    esac
-  done
-  if [ "$found" -ne 1 ]; then
-    echo "Missing required release asset matching $pattern" >&2
-    missing=1
-  fi
-}
-
-require_glob '*.deb'
-require_glob '*.rpm'
-require_glob '*.dmg'
-require_glob '*setup*.exe'
-require_glob 'pixiu-linux-amd64'
-require_glob 'pixiu-android-arm64-v8a.apk'
-require_glob 'pixiu-android-armeabi-v7a.apk'
-require_glob 'pixiu-android-x86_64.apk'
-require_glob 'pixiu-android-x86.apk'
-
 forbid_glob() {
   local pattern="$1"
   local path base
@@ -105,7 +79,7 @@ forbid_glob 'pixiu-android.apk'
 forbid_glob 'pixiu-android.aab'
 
 if [ "$missing" -ne 0 ]; then
-  echo "Refusing to publish an incomplete prerelease." >&2
+  echo "Refusing to publish a universal Android package." >&2
   exit 1
 fi
 
@@ -126,6 +100,8 @@ This is not a stable release. The \`${tag}\` tag points at this commit and repla
 
 Desktop installers are unsigned when \`TAURI_SIGNING_PRIVATE_KEY\` is unset. An unsigned Verge build is a successful build.
 
+Assets are attached as each build finishes. A download that is not listed yet is still compiling.
+
 ## Assets
 EOF
 for path in "${files[@]}"; do
@@ -139,18 +115,37 @@ if [ "${DRY_RUN:-}" = "1" ]; then
   exit 0
 fi
 
-if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-  gh release delete "$tag" --repo "$repo" --yes --cleanup-tag
-fi
+publish_once() {
+  local existing=""
+  if existing=$(gh release view "$tag" --repo "$repo" --json targetCommitish --jq .targetCommitish 2>/dev/null); then
+    if [ "$existing" = "$sha" ]; then
+      gh release upload "$tag" --repo "$repo" --clobber "${files[@]}"
+      return $?
+    fi
+    gh release delete "$tag" --repo "$repo" --yes --cleanup-tag || return 1
+  fi
+  gh release create "$tag" \
+    --repo "$repo" \
+    --target "$sha" \
+    --title "$title" \
+    --prerelease \
+    --latest=false \
+    --notes-file "$notes" \
+    "${files[@]}"
+}
 
-gh release create "$tag" \
-  --repo "$repo" \
-  --target "$sha" \
-  --title "$title" \
-  --prerelease \
-  --latest=false \
-  --notes-file "$notes" \
-  "${files[@]}"
+attached=0
+for attempt in 1 2 3 4 5; do
+  if publish_once; then
+    attached=1
+    break
+  fi
+  sleep "$attempt"
+done
+if [ "$attached" -ne 1 ]; then
+  echo "Could not attach assets to ${tag}." >&2
+  exit 1
+fi
 
 # gh release view --json has no isLatest on the GitHub-hosted CLI.
 # /releases/latest is the stable latest and 404s when every release is a prerelease.

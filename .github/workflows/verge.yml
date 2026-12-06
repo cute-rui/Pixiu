@@ -11,7 +11,7 @@ on:
   workflow_call:
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -110,3 +110,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
           compression-level: 0
+      - name: attach prerelease
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_call'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/publish-rolling-prerelease.sh" "$GITHUB_WORKSPACE/dist"
