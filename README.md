@@ -52,9 +52,10 @@ Pull requests, manual runs, and pushes to branches other than `main` upload inst
 | `pixiu-cli-linux-amd64` | `pixiu-linux-amd64` |
 | `pixiu-cli-darwin-arm64` | `pixiu-darwin-arm64` |
 | `pixiu-cli-windows-amd64` | `pixiu-windows-amd64.exe` |
-| `pixiu-android-apk` | debug `pixiu-android.apk` |
+| `pixiu-android-apk` | signed release `pixiu-android.apk` |
+| `pixiu-android-aab` | signed release `pixiu-android.aab` |
 
-A push to `main`, or **Actions → prerelease → Run workflow** on `main`, builds those same installers once and replaces the rolling prerelease. The tag is `prerelease` and the title is `Pixiu main prerelease`. It stays a prerelease and is not marked Latest. If `TAURI_SIGNING_PRIVATE_KEY` is unset, the Verge build is unsigned and still succeeds.
+A push to `main`, or **Actions → prerelease → Run workflow** on `main`, builds those same installers once and replaces the rolling prerelease. The tag is `prerelease` and the title is `Pixiu main prerelease`. It stays a prerelease and is not marked Latest. If `TAURI_SIGNING_PRIVATE_KEY` is unset, the Verge build is unsigned and still succeeds. The Android job signs the release APK and AAB and fails when its signing secrets are unset.
 
 ## CLI
 

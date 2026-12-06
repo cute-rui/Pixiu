@@ -17,16 +17,30 @@ fun getPropertyOrEnv(propertyName: String, envName: String = propertyName): Stri
     }
 }
 
+fun firstSet(vararg names: String): String? {
+    for (name in names) {
+        val value = getPropertyOrEnv(name)?.takeIf { it.isNotBlank() }
+        if (value != null) {
+            return value
+        }
+    }
+    return null
+}
+
 android {
     signingConfigs {
         create("release") {
-            val storeFile = getPropertyOrEnv("NETBIRD_UPLOAD_STORE_FILE")
-            val storePassword = getPropertyOrEnv("NETBIRD_UPLOAD_STORE_PASSWORD")
-            val keyAlias = getPropertyOrEnv("NETBIRD_UPLOAD_KEY_ALIAS")
-            val keyPassword = getPropertyOrEnv("NETBIRD_UPLOAD_KEY_PASSWORD")
+            // NETBIRD_UPLOAD_* stays first so the vendored release workflow is unchanged.
+            val storeFilePath = firstSet("NETBIRD_UPLOAD_STORE_FILE", "ANDROID_KEYSTORE_FILE")
+            val storePassword = firstSet("NETBIRD_UPLOAD_STORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD")
+            val keyAlias = firstSet("NETBIRD_UPLOAD_KEY_ALIAS", "ANDROID_KEY_ALIAS")
+            val keyPassword = firstSet("NETBIRD_UPLOAD_KEY_PASSWORD", "ANDROID_KEY_PASSWORD")
 
-            if (storeFile != null) {
-                this.storeFile = file(storeFile)
+            if (storeFilePath != null) {
+                if (storePassword == null || keyAlias == null || keyPassword == null) {
+                    error("Release keystore is set but the store password, key alias, or key password is missing")
+                }
+                this.storeFile = file(storeFilePath)
                 this.storePassword = storePassword
                 this.keyAlias = keyAlias
                 this.keyPassword = keyPassword

@@ -82,6 +82,7 @@ require_glob '*.dmg'
 require_glob '*setup*.exe'
 require_glob 'pixiu-linux-amd64'
 require_glob 'pixiu-android.apk'
+require_glob 'pixiu-android.aab'
 
 if [ "$missing" -ne 0 ]; then
   echo "Refusing to publish an incomplete prerelease." >&2

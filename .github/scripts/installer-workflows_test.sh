@@ -150,6 +150,7 @@ printf 'c' >"$assets/pixiu-linux-amd64"
 printf 'w' >"$assets/pixiu-windows-amd64.exe"
 printf 'a' >"$assets/pixiu-darwin-arm64"
 printf 'k' >"$assets/pixiu-android.apk"
+printf 'b' >"$assets/pixiu-android.aab"
 
 FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$assets"
 assert_ok has_arg "delete"
