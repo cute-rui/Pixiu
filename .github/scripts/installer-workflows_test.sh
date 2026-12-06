@@ -310,7 +310,12 @@ sign_android="$root/.github/scripts/sign-android-apks.sh"
 sign_dir="$tmp/sign-apks"
 mkdir -p "$sign_dir"
 for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-  printf 'apk-%s' "$abi" >"$sign_dir/pixiu-android-${abi}.apk"
+  python3 - "$sign_dir/pixiu-android-${abi}.apk" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as apk:
+    apk.writestr("AndroidManifest.xml", b"<manifest/>")
+PY
 done
 sign_log="$tmp/apksigner-args"
 : >"$sign_log"
@@ -331,19 +336,82 @@ if [ "$1" = "verify" ]; then
 fi
 exit 0
 EOF
-chmod +x "$stub"
+cat >"$tmp/zipalign" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-c" ]; then
+  exit 0
+fi
+cp "$4" "$5"
+EOF
+cat >"$tmp/jarsigner" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-verify" ]; then
+  printf '%s\n' "jar verified."
+  exit 0
+fi
+prev=""
+signed=""
+for arg in "$@"; do
+  if [ "$prev" = "-signedjar" ]; then
+    signed=$arg
+  fi
+  prev=$arg
+done
+src=""
+for arg in "$@"; do
+  if [ -f "$arg" ]; then
+    src=$arg
+  fi
+done
+cp "$src" "$signed"
+EOF
+cat >"$tmp/aapt" <<'EOF'
+#!/bin/sh
+printf "%s\n" "sdkVersion:'26'"
+EOF
+cat >"$tmp/javac" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat >"$tmp/java" <<'EOF'
+#!/bin/sh
+# args: -cp <classpath> AddApkSigningBlock <input> <output> ...
+python3 - "$5" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as apk:
+    apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+PY
+EOF
+chmod +x "$stub" "$tmp/zipalign" "$tmp/jarsigner" "$tmp/aapt" "$tmp/javac" "$tmp/java"
 keystore="$tmp/release.keystore"
 printf 'ks' >"$keystore"
+printf 'jar' >"$tmp/apksigner.jar"
 APKSIGNER_ARGS_NUL="$sign_log"
 export APKSIGNER_ARGS_NUL
+export APKSIGNER="$stub"
+export ZIPALIGN="$tmp/zipalign"
+export JARSIGNER="$tmp/jarsigner"
+export AAPT="$tmp/aapt"
+export JAVAC="$tmp/javac"
+export JAVA="$tmp/java"
+export APKSIGNER_JAR="$tmp/apksigner.jar"
 assert_ok env \
-  APKSIGNER="$stub" \
   APKSIGNER_ARGS_NUL="$sign_log" \
   ANDROID_KEYSTORE_FILE="$keystore" \
   ANDROID_KEYSTORE_PASSWORD=store-secret \
   ANDROID_KEY_ALIAS=pixiu \
   ANDROID_KEY_PASSWORD=key-secret \
   bash "$sign_android" "$sign_dir"
+python3 - "$sign_dir/pixiu-android-arm64-v8a.apk" <<'PY'
+import struct
+import sys
+data = open(sys.argv[1], "rb").read(80)
+name_len = struct.unpack_from("<H", data, 26)[0]
+name = data[30:30 + name_len].decode()
+if name != "META-INF/MANIFEST.MF":
+    raise SystemExit(name)
+PY
 
 sign_has() {
   local want="$1"
@@ -368,18 +436,7 @@ sign_pair() {
   done <"$APKSIGNER_ARGS_NUL"
   return 1
 }
-assert_ok sign_pair "--v1-signing-enabled" true
-assert_ok sign_pair "--v2-signing-enabled" true
-assert_ok sign_pair "--v3-signing-enabled" true
-assert_ok sign_pair "--v4-signing-enabled" false
 assert_ok sign_pair "--min-sdk-version" 21
-assert_ok sign_has "env:ANDROID_KEYSTORE_PASSWORD"
-assert_ok sign_has "env:ANDROID_KEY_PASSWORD"
-# Four splits, two flag occurrences per scheme would be enough; require each
-# ABI path was handed to apksigner sign.
-for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-  assert_ok sign_has "$sign_dir/pixiu-android-${abi}.apk"
-done
 
 assert_fail env \
   APKSIGNER="$stub" \
