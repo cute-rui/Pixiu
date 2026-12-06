@@ -221,11 +221,16 @@ public class AndroidReleaseUpdateTest {
     public void apkUrlMustBeTheGithubDownload() {
         assertTrue(AndroidReleaseUpdate.apkUrlAllowed(apk("prerelease")));
         assertTrue(AndroidReleaseUpdate.apkUrlAllowed(apk("2.6.0-" + OLD.substring(0, 7))));
-        assertFalse(AndroidReleaseUpdate.apkUrlAllowed("http://github.com/cute-rui/Pixiu/releases/download/prerelease/pixiu-android.apk"));
-        assertFalse(AndroidReleaseUpdate.apkUrlAllowed("https://example.com/pixiu-android.apk"));
+        assertFalse(AndroidReleaseUpdate.apkUrlAllowed(
+                "http://github.com/cute-rui/Pixiu/releases/download/prerelease/pixiu-android-arm64-v8a.apk"));
+        assertFalse(AndroidReleaseUpdate.apkUrlAllowed("https://example.com/pixiu-android-arm64-v8a.apk"));
         assertFalse(AndroidReleaseUpdate.apkUrlAllowed(apk("prerelease") + ".evil"));
         assertFalse(AndroidReleaseUpdate.apkUrlAllowed(
-                "https://github.com/cute-rui/Pixiu/releases/download/prerelease/pixiu-android.apk?token=secret"));
+                "https://github.com/cute-rui/Pixiu/releases/download/prerelease/pixiu-android-arm64-v8a.apk?token=secret"));
+        assertFalse(AndroidReleaseUpdate.apkUrlAllowed(apk("prerelease").replace(
+                "pixiu-android-arm64-v8a.apk", "pixiu-android.apk")));
+        assertFalse(AndroidReleaseUpdate.apkUrlAllowed(apk("prerelease").replace("arm64-v8a", "armeabi-v7a")));
+        assertFalse(AndroidReleaseUpdate.apkUrlAllowed(apk("prerelease").replace("arm64-v8a", "x86_64")));
     }
 
     @Test
@@ -242,8 +247,9 @@ public class AndroidReleaseUpdateTest {
     public void releasesJsonReadsTheApkAndTheQuotedBody() throws Exception {
         String json = "[{\"tag_name\":\"prerelease\",\"draft\":false,\"target_commitish\":\"main\","
                 + "\"body\":\"say \\\"hi\\\"\\n`" + NEWER + "`\","
-                + "\"assets\":[{\"name\":\"pixiu-android.aab\",\"browser_download_url\":\"https://example.com/a.aab\"},"
-                + "{\"name\":\"pixiu-android.apk\",\"browser_download_url\":\"" + apk("prerelease") + "\"}]}]";
+                + "\"assets\":[{\"name\":\"pixiu-android.apk\",\"browser_download_url\":\"https://example.com/fat.apk\"},"
+                + "{\"name\":\"pixiu-android-armeabi-v7a.apk\",\"browser_download_url\":\"https://example.com/v7.apk\"},"
+                + "{\"name\":\"pixiu-android-arm64-v8a.apk\",\"browser_download_url\":\"" + apk("prerelease") + "\"}]}]";
         List<AndroidReleaseUpdate.RemoteRelease> releases = AndroidReleaseUpdate.parseReleases(json);
         assertEquals(1, releases.size());
         assertEquals(apk("prerelease"), releases.get(0).apkUrl);
@@ -279,7 +285,7 @@ public class AndroidReleaseUpdateTest {
         String sha = "bbbbbbb111111111111111111111111111111111";
         String json = "[{\"tag_name\":\"" + tag + "\",\"draft\":false,\"target_commitish\":\"" + sha + "\","
                 + "\"body\":\"from main `" + sha + "`\","
-                + "\"assets\":[{\"name\":\"pixiu-android.apk\",\"browser_download_url\":\"" + apk(tag) + "\"}]}]";
+                + "\"assets\":[{\"name\":\"pixiu-android-arm64-v8a.apk\",\"browser_download_url\":\"" + apk(tag) + "\"}]}]";
         FakeClient client = new FakeClient();
         client.bodies.put(AndroidReleaseUpdate.RELEASES_URL, json);
         Installed installed = new Installed("2.6.0-" + OLD.substring(0, 7), 9999, OLD, 0L);
@@ -318,7 +324,7 @@ public class AndroidReleaseUpdateTest {
     }
 
     private static String apk(String tag) {
-        return "https://github.com/cute-rui/Pixiu/releases/download/" + tag + "/pixiu-android.apk";
+        return "https://github.com/cute-rui/Pixiu/releases/download/" + tag + "/pixiu-android-arm64-v8a.apk";
     }
 
     private static Map<String, Long> times(String sha, long unix) {
@@ -341,10 +347,10 @@ public class AndroidReleaseUpdateTest {
         return "["
                 + "{\"tag_name\":\"prerelease\",\"draft\":false,\"target_commitish\":\"" + NEWER + "\","
                 + "\"body\":\"Rolling prerelease of main at `" + NEWER + "`.\","
-                + "\"assets\":[{\"name\":\"pixiu-android.apk\",\"browser_download_url\":\"" + apk("prerelease") + "\"}]},"
+                + "\"assets\":[{\"name\":\"pixiu-android-arm64-v8a.apk\",\"browser_download_url\":\"" + apk("prerelease") + "\"}]},"
                 + "{\"tag_name\":\"2.6.0-" + OLD.substring(0, 7) + "\",\"draft\":false,\"target_commitish\":\"" + OLD + "\","
                 + "\"body\":\"from main `" + OLD + "`\","
-                + "\"assets\":[{\"name\":\"pixiu-android.apk\",\"browser_download_url\":\"" + apk("2.6.0-" + OLD.substring(0, 7)) + "\"}]}"
+                + "\"assets\":[{\"name\":\"pixiu-android-arm64-v8a.apk\",\"browser_download_url\":\"" + apk("2.6.0-" + OLD.substring(0, 7)) + "\"}]}"
                 + "]";
     }
 

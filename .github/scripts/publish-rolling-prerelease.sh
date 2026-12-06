@@ -81,8 +81,28 @@ require_glob '*.rpm'
 require_glob '*.dmg'
 require_glob '*setup*.exe'
 require_glob 'pixiu-linux-amd64'
-require_glob 'pixiu-android.apk'
-require_glob 'pixiu-android.aab'
+require_glob 'pixiu-android-arm64-v8a.apk'
+require_glob 'pixiu-android-armeabi-v7a.apk'
+require_glob 'pixiu-android-x86_64.apk'
+require_glob 'pixiu-android-x86.apk'
+
+forbid_glob() {
+  local pattern="$1"
+  local path base
+  for path in "${files[@]}"; do
+    base=$(basename "$path")
+    # shellcheck disable=SC2254
+    case "$base" in
+      $pattern)
+        echo "Refusing universal Android package $base" >&2
+        missing=1
+        ;;
+    esac
+  done
+}
+
+forbid_glob 'pixiu-android.apk'
+forbid_glob 'pixiu-android.aab'
 
 if [ "$missing" -ne 0 ]; then
   echo "Refusing to publish an incomplete prerelease." >&2

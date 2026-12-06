@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  * Decides whether a GitHub release of cute-rui/Pixiu is a newer Android build
  * than the one that is installed.
  *
- * <p>CI publishes {@code pixiu-android.apk} (and {@code pixiu-android.aab}) on
+ * <p>CI publishes one signed APK per ABI. Phones use
+ * {@code pixiu-android-arm64-v8a.apk}. There is no universal APK. Releases are
  * two kinds of prerelease: the rolling tag {@code prerelease}, which is deleted
  * and recreated for current main, and versioned tags such as {@code 2.6.0-<sha>}.
  * {@code android-client/version.properties} is {@code versionName=development}
@@ -45,12 +46,13 @@ import java.util.regex.Pattern;
  * The rolling tag's name is not a version. Recreating {@code prerelease} for
  * the same commit is the same build, so it is not a new update. A release whose
  * commit is older, or whose commit cannot be identified, is ignored. The
- * download URL is the {@code pixiu-android.apk} asset on github.com. Nothing
- * here installs it.
+ * download URL is the {@code pixiu-android-arm64-v8a.apk} asset on github.com.
+ * Nothing here installs it.
  */
 public final class AndroidReleaseUpdate {
     public static final String ROLLING_TAG = "prerelease";
-    public static final String APK_ASSET = "pixiu-android.apk";
+    /** arm64-v8a is the phone package. Other ABI APKs are not offered here. */
+    public static final String APK_ASSET = "pixiu-android-arm64-v8a.apk";
     static final String RELEASES_URL =
             "https://api.github.com/repos/cute-rui/Pixiu/releases?per_page=30";
     static final String API_PREFIX = "https://api.github.com/";

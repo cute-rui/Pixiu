@@ -21,7 +21,10 @@ const asset = (tag: string, name: string) => ({
 
 const currentInstallers = (tag: string) => [
   asset(tag, 'Pixiu-2.6.0-1.x86_64.rpm'),
-  asset(tag, 'pixiu-android.apk'),
+  asset(tag, 'pixiu-android-arm64-v8a.apk'),
+  asset(tag, 'pixiu-android-armeabi-v7a.apk'),
+  asset(tag, 'pixiu-android-x86_64.apk'),
+  asset(tag, 'pixiu-android-x86.apk'),
   asset(tag, 'pixiu-darwin-arm64'),
   asset(tag, 'pixiu-linux-amd64'),
   asset(tag, 'pixiu-windows-amd64.exe'),
@@ -51,7 +54,36 @@ describe('desktop release selection', () => {
       '2.7.0-beta.1',
     )
     expect(versionFromInstallerName('pixiu-windows-amd64.exe')).toBeNull()
-    expect(versionFromInstallerName('pixiu-android.apk')).toBeNull()
+    expect(versionFromInstallerName('pixiu-android-arm64-v8a.apk')).toBeNull()
+    expect(versionFromInstallerName('pixiu-android-armeabi-v7a.apk')).toBeNull()
+    expect(versionFromInstallerName('pixiu-android-x86_64.apk')).toBeNull()
+    expect(versionFromInstallerName('pixiu-android-x86.apk')).toBeNull()
+  })
+
+  test('does not treat a per-arch Android apk as a desktop installer', () => {
+    const selected = selectDesktopUpdate(
+      [
+        release('v2.7.0', [
+          asset('v2.7.0', 'pixiu-android-arm64-v8a.apk'),
+          asset('v2.7.0', 'pixiu-android-x86_64.apk'),
+        ]),
+      ],
+      '2.6.0',
+      { os: 'macos', arch: 'arm64' },
+    )
+    expect(selected).toBeNull()
+    expect(
+      selectDesktopUpdate(
+        [
+          release('v2.7.0', [
+            asset('v2.7.0', 'pixiu-android-arm64-v8a.apk'),
+            asset('v2.7.0', 'Pixiu_2.7.0_aarch64.dmg'),
+          ]),
+        ],
+        '2.6.0',
+        { os: 'macos', arch: 'arm64' },
+      )?.assetName,
+    ).toBe('Pixiu_2.7.0_aarch64.dmg')
   })
 
   test('does not treat an equal or older release as newer', () => {

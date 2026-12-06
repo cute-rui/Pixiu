@@ -52,6 +52,44 @@ assert_fail bash -c "cd '$tmp/proj' && TARGET=missing OUT='$tmp/missing-out' bas
 mkdir -p "$tmp/empty-proj/target/t/release/bundle/empty"
 assert_fail bash -c "cd '$tmp/empty-proj' && TARGET=t OUT='$tmp/empty-out' bash '$stage'"
 
+stage_android="$root/.github/scripts/stage-android-apks.sh"
+abi_src="$tmp/abi-src"
+abi_out="$tmp/abi-out"
+mkdir -p "$abi_src"
+printf 'arm64' >"$abi_src/app-arm64-v8a-release.apk"
+printf 'v7' >"$abi_src/app-armeabi-v7a-release.apk"
+printf 'x64' >"$abi_src/app-x86_64-release.apk"
+printf 'x86' >"$abi_src/app-x86-release.apk"
+printf 'meta' >"$abi_src/output-metadata.json"
+assert_ok bash "$stage_android" "$abi_src" "$abi_out"
+assert_ok cmp "$abi_src/app-arm64-v8a-release.apk" "$abi_out/pixiu-android-arm64-v8a.apk"
+assert_ok cmp "$abi_src/app-armeabi-v7a-release.apk" "$abi_out/pixiu-android-armeabi-v7a.apk"
+assert_ok cmp "$abi_src/app-x86_64-release.apk" "$abi_out/pixiu-android-x86_64.apk"
+assert_ok cmp "$abi_src/app-x86-release.apk" "$abi_out/pixiu-android-x86.apk"
+assert_ok test ! -e "$abi_out/output-metadata.json"
+assert_ok test ! -e "$abi_out/pixiu-android.apk"
+assert_ok test ! -e "$abi_out/pixiu-android.aab"
+
+mkdir -p "$tmp/universal-src"
+cp -a "$abi_src/." "$tmp/universal-src/"
+printf 'universal' >"$tmp/universal-src/app-universal-release.apk"
+assert_fail bash "$stage_android" "$tmp/universal-src" "$tmp/universal-out"
+
+mkdir -p "$tmp/unsigned-src"
+cp -a "$abi_src/." "$tmp/unsigned-src/"
+rm -f "$tmp/unsigned-src/app-arm64-v8a-release.apk"
+printf 'unsigned' >"$tmp/unsigned-src/app-arm64-v8a-release-unsigned.apk"
+assert_fail bash "$stage_android" "$tmp/unsigned-src" "$tmp/unsigned-out"
+
+mkdir -p "$tmp/fat-src"
+printf 'fat' >"$tmp/fat-src/app-release.apk"
+assert_fail bash "$stage_android" "$tmp/fat-src" "$tmp/fat-out"
+
+mkdir -p "$tmp/missing-abi-src"
+cp -a "$abi_src/." "$tmp/missing-abi-src/"
+rm -f "$tmp/missing-abi-src/app-x86_64-release.apk"
+assert_fail bash "$stage_android" "$tmp/missing-abi-src" "$tmp/missing-abi-out"
+
 bin="$tmp/bin"
 mkdir -p "$bin"
 cat >"$bin/gh" <<'EOF'
@@ -149,8 +187,10 @@ printf 'e' >"$assets/Pixiu_2.6.0_x64-setup.exe"
 printf 'c' >"$assets/pixiu-linux-amd64"
 printf 'w' >"$assets/pixiu-windows-amd64.exe"
 printf 'a' >"$assets/pixiu-darwin-arm64"
-printf 'k' >"$assets/pixiu-android.apk"
-printf 'b' >"$assets/pixiu-android.aab"
+printf 'k' >"$assets/pixiu-android-arm64-v8a.apk"
+printf 'v' >"$assets/pixiu-android-armeabi-v7a.apk"
+printf 'x' >"$assets/pixiu-android-x86_64.apk"
+printf 'i' >"$assets/pixiu-android-x86.apk"
 
 FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$assets"
 assert_ok has_arg "delete"
@@ -163,6 +203,10 @@ assert_ok has_arg "abc123"
 assert_ok has_arg "prerelease"
 assert_ok has_arg "Pixiu main prerelease"
 assert_ok has_arg_suffix "/Pixiu_2.6.0_amd64.deb"
+assert_ok has_arg_suffix "/pixiu-android-arm64-v8a.apk"
+assert_ok has_arg_suffix "/pixiu-android-armeabi-v7a.apk"
+assert_ok has_arg_suffix "/pixiu-android-x86_64.apk"
+assert_ok has_arg_suffix "/pixiu-android-x86.apk"
 
 FAKE_RELEASE_EXISTS=0 FAKE_MAIN_SHA=abc123 run_publish "$assets"
 if has_arg "delete"; then
@@ -196,6 +240,38 @@ marked_latest=$?
 set -e
 if [ "$marked_latest" -eq 0 ]; then
   echo "FAIL: a release marked Latest should fail" >&2
+  fail=1
+fi
+
+fat_assets="$tmp/fat-assets"
+cp -a "$assets/." "$fat_assets/"
+printf 'fat' >"$fat_assets/pixiu-android.apk"
+set +e
+FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$fat_assets"
+universal=$?
+set -e
+if [ "$universal" -eq 0 ]; then
+  echo "FAIL: a universal apk should fail" >&2
+  fail=1
+fi
+if has_arg "delete"; then
+  echo "FAIL: a universal apk deleted the release" >&2
+  fail=1
+fi
+
+drop_arm64="$tmp/drop-arm64"
+cp -a "$assets/." "$drop_arm64/"
+rm -f "$drop_arm64/pixiu-android-arm64-v8a.apk"
+set +e
+FAKE_RELEASE_EXISTS=1 FAKE_MAIN_SHA=abc123 run_publish "$drop_arm64"
+dropped=$?
+set -e
+if [ "$dropped" -eq 0 ]; then
+  echo "FAIL: a missing arm64 apk should fail" >&2
+  fail=1
+fi
+if has_arg "delete"; then
+  echo "FAIL: a missing arm64 apk deleted the release" >&2
   fail=1
 fi
 

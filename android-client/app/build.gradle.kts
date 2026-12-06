@@ -110,6 +110,20 @@ android {
         testInstrumentationRunnerArguments["timeout_msec"] = "3600000"
     }
 
+    // assembleRelease (what CI runs) emits one APK per ABI and no universal APK.
+    // gomobile's default targets are these four, and NDK r23 already builds them.
+    // abiFilters are left unset: they override splits and collapse back to one APK.
+    // Debug is unchanged so assembleDebug still writes app-debug.apk.
+    val splitReleaseApks = gradle.startParameter.taskNames.any { it.contains("Release") }
+    splits {
+        abi {
+            isEnable = splitReleaseApks
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = false
+        }
+    }
+
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
