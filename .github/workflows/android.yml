@@ -155,7 +155,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: attach prerelease
-        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_call'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-rolling-prerelease.sh dist
