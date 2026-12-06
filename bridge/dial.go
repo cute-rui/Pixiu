@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,36 +20,26 @@ func parseAddr(s string) (netip.Addr, error) {
 	return netip.ParseAddr(s)
 }
 
-// installDialHook splits Mihomo dials.
-// A protocol-server dial must land inside the overlay and is not protected, so
-// it enters the NetBird tunnel. Any other dial (DIRECT, DNS) to a public
-// address is protected so it uses the physical network instead of looping
-// back into Mihomo.
+// installDialHook is the Clash Meta for Android socket policy, with one
+// exception: a dial to the NetBird overlay is not protected, so it enters the
+// tunnel. Every other Mihomo socket is protected. Leaving a public proxy or
+// DIRECT dial inside the full-tunnel route loops it back into Mihomo and the
+// phone loses the network.
 func installDialHook(extra []netip.Prefix, protect ProtectFunc) {
 	dialer.DefaultSocketHook = func(network, address string, c syscall.RawConn) error {
-		return controlSocket(network, address, c, extra, protect, protocolDial())
+		return controlSocket(network, address, c, extra, protect)
 	}
 }
 
-func controlSocket(network, address string, c syscall.RawConn, extra []netip.Prefix, protect ProtectFunc, protocol bool) error {
+func controlSocket(network, address string, c syscall.RawConn, extra []netip.Prefix, protect ProtectFunc) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		host = address
 	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		if protocol {
-			return fmt.Errorf("refusing non-overlay dial to %s", address)
-		}
+	if ip, err := netip.ParseAddr(host); err == nil && AllowDial(ip, extra) {
 		return nil
 	}
-	if AllowDial(ip, extra) {
-		return nil
-	}
-	if protocol {
-		return fmt.Errorf("refusing non-overlay dial to %s", ip)
-	}
-	if protect == nil {
+	if protect == nil || c == nil {
 		return nil
 	}
 	var fd int
@@ -59,52 +47,9 @@ func controlSocket(network, address string, c syscall.RawConn, extra []netip.Pre
 		return err
 	}
 	if !protect(fd) {
-		return errors.New("failed to exclude direct dial from the tunnel")
+		return errors.New("failed to exclude dial from the tunnel")
 	}
 	return nil
-}
-
-// protocolDial reports whether the socket being created belongs to a proxy
-// outbound rather than DIRECT. The closest outbound dial on the stack is the
-// one that owns the socket.
-func protocolDial() bool {
-	var pcs [64]uintptr
-	n := runtime.Callers(2, pcs[:])
-	frames := runtime.CallersFrames(pcs[:n])
-	for {
-		frame, more := frames.Next()
-		if outboundDial(frame.Function) {
-			return !directOutbound(frame.Function)
-		}
-		if !more {
-			return false
-		}
-	}
-}
-
-func outboundDial(name string) bool {
-	if !strings.Contains(name, "/adapter/outbound.(*") {
-		return false
-	}
-	return strings.Contains(name, ".DialContext") || strings.Contains(name, ".ListenPacketContext")
-}
-
-func directOutbound(name string) bool {
-	for _, kind := range []string{
-		"(*Direct).",
-		"(*Reject).",
-		"(*RejectDrop).",
-		"(*Compatible).",
-		"(*Pass).",
-		"(*Dns).",
-		"(*Base).",
-		"(*autoCloseProxyAdapter).",
-	} {
-		if strings.Contains(name, kind) {
-			return true
-		}
-	}
-	return false
 }
 
 func clearDialHook() {

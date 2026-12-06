@@ -77,6 +77,27 @@ rules:
 	}
 }
 
+func TestSelectAllowsPublicServer(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	body := []byte(`
+proxies:
+  - {name: pub, type: ss, server: 1.1.1.1, port: 1, cipher: aes-128-gcm, password: secret}
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Select("pub"); err != nil {
+		t.Fatal(err)
+	}
+	if e.SelectedNode() != "pub" {
+		t.Fatalf("selected = %s", e.SelectedNode())
+	}
+}
+
 func TestLogsRecordCoreEvents(t *testing.T) {
 	mlog.Infoln("pixiu-log-probe")
 	deadline := time.Now().Add(2 * time.Second)

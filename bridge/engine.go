@@ -13,6 +13,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 // Engine runs one in-process Mihomo and hot-reloads a single subscription.
@@ -170,8 +171,8 @@ func (e *Engine) Select(name string) error {
 	if node == nil {
 		return fmt.Errorf("unknown node %s", name)
 	}
-	if err := ValidateServer(node.Server, nil); err != nil {
-		return fmt.Errorf("refusing %s: %w", name, err)
+	if strings.TrimSpace(node.Server) == "" {
+		return fmt.Errorf("refusing %s: proxy server is empty", name)
 	}
 
 	proxy, ok := tunnel.Proxies()[group]
@@ -185,6 +186,9 @@ func (e *Engine) Select(name string) error {
 	if err := selector.Set(name); err != nil {
 		return err
 	}
+	// Clash Meta closes the group's live flows so the next packet uses the
+	// node that was just selected.
+	closeGroupConnections(group)
 	if err := e.packets.start(); err != nil {
 		return err
 	}
@@ -244,6 +248,21 @@ func (e *Engine) Stop() {
 	e.running = false
 	e.runtime = nil
 	e.mu.Unlock()
+}
+
+func closeGroupConnections(group string) {
+	if group == "" || statistic.DefaultManager == nil {
+		return
+	}
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		for _, name := range c.Chains() {
+			if name == group {
+				_ = c.Close()
+				break
+			}
+		}
+		return true
+	})
 }
 
 func (e *Engine) stopExit(notice string) {

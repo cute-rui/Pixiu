@@ -39,9 +39,10 @@ func Overlay(addr netip.Addr, extra []netip.Prefix) bool {
 	return false
 }
 
-// AllowDial is the fail-closed check for a Mihomo protocol-server dial.
-// Overlay addresses are allowed. Everything else, including public IPs, is not.
-// Loopback is allowed so the in-process controller can still talk to itself.
+// AllowDial reports destinations that must stay inside the NetBird tunnel.
+// Overlay addresses and loopback are not VpnService.protect'd. Public
+// addresses are protected instead, which is how Clash Meta keeps a selected
+// proxy from looping into the full-tunnel route.
 func AllowDial(addr netip.Addr, extra []netip.Prefix) bool {
 	if !addr.IsValid() {
 		return false

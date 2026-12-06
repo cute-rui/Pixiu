@@ -40,11 +40,17 @@ func (p *packetStack) start() error {
 	}
 	st, err := mips.New(mips.Config{
 		Promiscuous: true,
-		MTU:         1280,
+		MTU:         9000,
 	})
 	if err != nil {
 		return err
 	}
+	// Android's VpnService TUN delivers packets with checksum offload, the
+	// same way Clash Meta's system/gVisor stack reads them. Validating those
+	// checksums drops every flow.
+	var offload mips.RXChecksumOffload
+	offload.SetIPv4Header(true).SetTCP(true).SetUDP(true).SetICMPv4(true).SetICMPv6(true)
+	st.SetRXChecksumOffload(offload)
 	ctx, cancel := context.WithCancel(context.Background())
 	handler, err := sing.NewListenerHandler(sing.ListenerConfig{
 		Tunnel: tunnel.Tunnel,
@@ -125,7 +131,7 @@ func (p *packetStack) readLoop(st *mips.Stack, done chan struct{}) {
 	buffers := make([][]byte, batch)
 	sizes := make([]int, batch)
 	for i := range buffers {
-		buffers[i] = make([]byte, 2048)
+		buffers[i] = make([]byte, 65535)
 	}
 	for {
 		n, err := st.Read(buffers, sizes, 0)

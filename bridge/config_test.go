@@ -229,16 +229,56 @@ func TestDirectDialIsProtected(t *testing.T) {
 	}
 }
 
-func TestProtocolDialRefusesPublicAddress(t *testing.T) {
-	err := controlSocket("tcp", "203.0.113.1:9", nil, nil, nil, true)
-	if err == nil || !strings.Contains(err.Error(), "non-overlay") {
-		t.Fatalf("err = %v", err)
-	}
-	if err := controlSocket("tcp", "100.64.0.2:1", nil, nil, nil, true); err != nil {
+type recordConn struct {
+	called bool
+	fd     uintptr
+}
+
+func (c *recordConn) Control(f func(uintptr)) error {
+	c.called = true
+	f(c.fd)
+	return nil
+}
+
+func (c *recordConn) Read(func(uintptr) bool) error  { return nil }
+func (c *recordConn) Write(func(uintptr) bool) error { return nil }
+
+func TestPublicDialIsProtected(t *testing.T) {
+	conn := &recordConn{fd: 7}
+	var got int
+	err := controlSocket("tcp", "203.0.113.1:443", conn, nil, func(fd int) bool {
+		got = fd
+		return true
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if protocolDial() {
-		t.Fatal("a test goroutine is not a protocol-server dial")
+	if !conn.called || got != 7 {
+		t.Fatalf("protect called=%v fd=%d", conn.called, got)
+	}
+}
+
+func TestOverlayDialIsNotProtected(t *testing.T) {
+	conn := &recordConn{fd: 7}
+	err := controlSocket("tcp", "100.64.0.8:443", conn, nil, func(int) bool {
+		t.Fatal("overlay dial was protected")
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.called {
+		t.Fatal("overlay dial touched the socket")
+	}
+	conn6 := &recordConn{fd: 8}
+	if err := controlSocket("tcp", "[fd12::1]:443", conn6, nil, func(int) bool {
+		t.Fatal("ULA dial was protected")
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if conn6.called {
+		t.Fatal("ULA dial touched the socket")
 	}
 }
 
