@@ -49,7 +49,30 @@ pub fn use_tun(mut config: Mapping, enable: bool) -> Mapping {
     }
 
     revise!(tun_val, "enable", enable);
+    keep_overlay(&mut tun_val);
     revise!(config, "tun", tun_val);
 
     config
+}
+
+fn keep_overlay(tun: &mut Mapping) {
+    let key = Value::from("route-exclude-address");
+    let mut excludes: Vec<String> = tun
+        .get(&key)
+        .and_then(Value::as_sequence)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    for prefix in ["100.64.0.0/10", "fc00::/7"] {
+        if !excludes.iter().any(|existing| existing == prefix) {
+            excludes.push(prefix.to_string());
+        }
+    }
+    tun.insert(
+        key,
+        Value::Sequence(excludes.into_iter().map(Value::from).collect()),
+    );
 }

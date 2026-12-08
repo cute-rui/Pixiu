@@ -127,6 +127,28 @@ func TestMergeRuntimeExcludesOverlayFromTun(t *testing.T) {
 	}
 }
 
+func TestDefaultRuntimeOwnsTheExitAndLeavesTheOverlay(t *testing.T) {
+	out := defaultRuntime(File{})
+	var doc map[string]any
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	tun := doc["tun"].(map[string]any)
+	if tun["enable"] != true || tun["auto-route"] != true || tun["auto-detect-interface"] != true {
+		t.Fatalf("tun = %#v", tun)
+	}
+	excluded := strings.Join(stringList(t, tun["route-exclude-address"]), "\n")
+	for _, want := range []string{"100.64.0.0/10", "fc00::/7"} {
+		if !strings.Contains(excluded, want) {
+			t.Fatalf("missing %s in\n%s", want, excluded)
+		}
+	}
+	dns := doc["dns"].(map[string]any)
+	if dns["enhanced-mode"] != "fake-ip" {
+		t.Fatalf("dns = %#v", dns)
+	}
+}
+
 func TestMergeRuntimeDefaults(t *testing.T) {
 	out, err := MergeRuntime([]byte("rules:\n  - DOMAIN,example,DIRECT\nproxies:\n  - {name: a, server: fd12::1}\n"), NetBirdInfo{
 		Endpoints: []string{"9.9.9.9:1"},

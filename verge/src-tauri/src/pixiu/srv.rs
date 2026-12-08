@@ -480,7 +480,7 @@ pub fn normalize_subscription(raw: &[u8]) -> Result<String, String> {
         .cloned()
         .unwrap_or_default();
     tun.insert(Value::from("stack"), Value::from("gvisor"));
-    tun.insert(Value::from("auto-detect-interface"), Value::from(false));
+    tun.insert(Value::from("auto-detect-interface"), Value::from(true));
     let exclude_key = Value::from("route-exclude-address");
     let mut excludes: Vec<String> = tun
         .get(&exclude_key)

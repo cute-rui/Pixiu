@@ -202,6 +202,11 @@ fn exclude_tun(config: &mut Mapping, addrs: &[IpAddr]) {
             excludes.push(item);
         }
     }
+    for prefix in ["100.64.0.0/10", "fc00::/7"] {
+        if !excludes.iter().any(|existing| existing == prefix) {
+            excludes.push(prefix.to_string());
+        }
+    }
     tun.insert(exclude_key, Value::Sequence(excludes.into_iter().map(Value::from).collect()));
     config.insert(tun_key, Value::Mapping(tun));
 }
@@ -348,7 +353,9 @@ tun:
         let tun = merged.get(Value::from("tun")).unwrap().as_mapping().unwrap();
         let excluded = strings(tun.get(Value::from("route-exclude-address")).unwrap()).join("\n");
         assert!(excluded.contains("8.8.8.8/32"));
-        assert!(!excluded.contains("100.64"));
+        assert!(excluded.contains("100.64.0.0/10"));
+        assert!(excluded.contains("fc00::/7"));
+        assert!(!excluded.contains("100.64.1.1"));
         let proxies = merged.get(Value::from("proxies")).unwrap().as_sequence().unwrap();
         assert_eq!(
             proxies[0].as_mapping().unwrap().get(Value::from("interface-name")).and_then(Value::as_str),

@@ -435,7 +435,25 @@ func defaultRuntime(file File) []byte {
 	if controller == "" {
 		controller = "127.0.0.1:9090"
 	}
-	return []byte(fmt.Sprintf("mixed-port: 7890\nmode: rule\nexternal-controller: %s\nrules:\n  - MATCH,DIRECT\n", controller))
+	return []byte(fmt.Sprintf(`mixed-port: 7890
+mode: rule
+external-controller: %s
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - 1.1.1.1
+tun:
+  enable: true
+  auto-route: true
+  auto-detect-interface: true
+  route-exclude-address:
+    - 100.64.0.0/10
+    - fc00::/7
+rules:
+  - MATCH,DIRECT
+`, controller))
 }
 
 func fetchRemote(rawURL string) ([]byte, error) {
