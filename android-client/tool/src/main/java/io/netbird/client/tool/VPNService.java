@@ -467,6 +467,10 @@ public class VPNService extends android.net.VpnService {
             return engineRunner.pixiuLogs();
         }
 
+        public String pixiuSupportLog() {
+            return engineRunner.pixiuSupportLog();
+        }
+
         public void pixiuClearNode() {
             clearPixiuNode();
         }

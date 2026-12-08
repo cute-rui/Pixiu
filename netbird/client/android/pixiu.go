@@ -80,6 +80,11 @@ func (c *Client) PixiuLogs() string {
 	return pixiu.Logs()
 }
 
+// PixiuSupportLog is the Clash core log and the recent NetBird log.
+func (c *Client) PixiuSupportLog() string {
+	return pixiu.SupportLog()
+}
+
 // PixiuExcludedRoutes is one public peer endpoint CIDR per line.
 // Overlay addresses are not included.
 func (c *Client) PixiuExcludedRoutes() string {

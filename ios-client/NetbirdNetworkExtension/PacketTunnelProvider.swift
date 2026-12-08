@@ -514,8 +514,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             pixiuUpdateSubscription(url, completionHandler: completionHandler)
         case let s where s.hasPrefix("PixiuSelect-"):
             let name = String(s.dropFirst("PixiuSelect-".count))
-            pixiuSelect(name)
-            completionHandler("true".data(using: .utf8))
+            pixiuSelect(name, completionHandler: completionHandler)
+        case "PixiuLogs":
+            let text = adapter?.client.pixiuSupportLog() ?? ""
+            completionHandler(text.data(using: .utf8))
         case "PixiuClear":
             pixiuClear()
             completionHandler("true".data(using: .utf8))
@@ -1216,15 +1218,18 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func pixiuSelect(_ name: String) {
-        guard let adapter = adapter else { return }
-        do {
-            try adapter.client.pixiuSetRoutes(tunnelManager.pixiuStayRoutes())
-            try adapter.client.pixiuSetOverlayDNS(tunnelManager.pixiuOverlayResolver(), suffixes: tunnelManager.pixiuOverlaySuffixes())
-            try adapter.client.pixiuSelectNode(name, iface: pixiuPhysicalInterface())
-            tunnelManager.setPixiuDefaultRoute(true)
-        } catch {
-            AppLogger.shared.log("Pixiu select failed: \(error.localizedDescription)")
+    private func pixiuSelect(_ name: String, completionHandler: @escaping (Data?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { completionHandler("true".data(using: .utf8)) }
+            guard let self, let adapter = self.adapter else { return }
+            do {
+                try adapter.client.pixiuSetRoutes(self.tunnelManager.pixiuStayRoutes())
+                try adapter.client.pixiuSetOverlayDNS(self.tunnelManager.pixiuOverlayResolver(), suffixes: self.tunnelManager.pixiuOverlaySuffixes())
+                try adapter.client.pixiuSelectNode(name, iface: self.pixiuPhysicalInterface())
+                self.tunnelManager.setPixiuDefaultRoute(true)
+            } catch {
+                AppLogger.shared.log("Pixiu select failed: \(error.localizedDescription)")
+            }
         }
     }
 

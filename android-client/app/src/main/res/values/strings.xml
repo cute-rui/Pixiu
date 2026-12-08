@@ -168,6 +168,7 @@
     <string name="exit_node_unavailable">No exit nodes available</string>
     <string name="exit_node_picker_none">None</string>
     <string name="exit_node_switch_failed">Failed to switch exit node: %1$s</string>
+    <string name="exit_node_copy_logs">Copy logs</string>
     <string name="exit_node_tab_netbird">NetBird</string>
     <string name="exit_node_tab_mihomo">Mihomo</string>
     <string name="mihomo_subscription_hint">Subscription URL</string>

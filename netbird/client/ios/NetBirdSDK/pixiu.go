@@ -36,3 +36,8 @@ func (c *Client) PixiuSelectNode(name string, iface string) error {
 func (c *Client) PixiuClearNode() {
 	pixiu.ClearNode()
 }
+
+// PixiuSupportLog is the Clash core log and the recent NetBird log.
+func (c *Client) PixiuSupportLog() string {
+	return pixiu.SupportLog()
+}

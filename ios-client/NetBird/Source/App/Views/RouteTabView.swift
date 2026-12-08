@@ -9,6 +9,9 @@
 //
 
 import SwiftUI
+#if !os(tvOS)
+import UIKit
+#endif
 
 struct RouteTabView: View {
     @EnvironmentObject var viewModel: ViewModel
@@ -92,6 +95,15 @@ struct RouteTabView: View {
                 updateSubscription()
             }
             .disabled(loading)
+            Button("Copy logs") {
+                viewModel.networkExtensionAdapter.sendPixiu("PixiuLogs") { response in
+                    DispatchQueue.main.async {
+                        guard let response, !response.isEmpty else { return }
+                        UIPasteboard.general.string = response
+                        status = "Copied"
+                    }
+                }
+            }
             Text(status)
                 .font(.footnote)
                 .foregroundColor(Color("TextSecondary"))

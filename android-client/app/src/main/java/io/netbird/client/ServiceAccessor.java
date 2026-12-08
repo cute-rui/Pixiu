@@ -39,6 +39,9 @@ public interface ServiceAccessor {
     /** Mihomo core log, or empty when the service is not bound. */
     String pixiuLogs();
 
+    /** Clash and NetBird logs, or empty when the service is not bound. */
+    String pixiuSupportLog();
+
     void addRouteChangeListener(RouteChangeListener listener);
     void removeRouteChangeListener(RouteChangeListener listener);
 

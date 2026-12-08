@@ -823,6 +823,14 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
         return mBinder.pixiuLogs();
     }
 
+    @Override
+    public String pixiuSupportLog() {
+        if (mBinder == null) {
+            return "";
+        }
+        return mBinder.pixiuSupportLog();
+    }
+
     private void deselectSelectedExitNodes() {
         NetworkArray networks = getNetworks();
         if (networks == null) {

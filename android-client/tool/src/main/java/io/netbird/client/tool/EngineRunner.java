@@ -552,6 +552,10 @@ class EngineRunner {
         return goClient.pixiuLogs();
     }
 
+    public String pixiuSupportLog() {
+        return goClient.pixiuSupportLog();
+    }
+
     private void publishPixiuExcludes() {
         try {
             IFace.setMihomoExcludedRoutes(goClient.pixiuExcludedRoutes());

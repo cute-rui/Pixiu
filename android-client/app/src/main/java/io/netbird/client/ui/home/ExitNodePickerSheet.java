@@ -1,5 +1,7 @@
 package io.netbird.client.ui.home;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
@@ -69,6 +71,8 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
     };
     // getNetworks() is a JNI call into Go; keep it off the main thread.
     private final CoalescingWorker exitNodesLoader = new CoalescingWorker("nb-exit-node-picker", this::loadExitNodes);
+    // Mihomo select and log reads block in Go. One thread keeps them off the UI.
+    private final CoalescingWorker mihomoCalls = new CoalescingWorker("nb-mihomo-picker", this::fetchLogs);
 
     @Override
     public void onAttach(@NonNull Context context) {
@@ -121,6 +125,7 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
         binding.wifiBlacklist.setText(preferences.getWifiBlacklist());
         binding.tabNetbird.setOnClickListener(v -> showNetBird(true));
         binding.tabMihomo.setOnClickListener(v -> showMihomo());
+        binding.copyLogs.setOnClickListener(v -> copySupportLogs());
         binding.mihomoUpdate.setOnClickListener(v -> updateSubscription());
         binding.mihomoUseServer.setOnClickListener(v -> useServerProfile());
         binding.wifiBlacklist.setOnFocusChangeListener((v, hasFocus) -> {
@@ -160,6 +165,7 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
     @Override
     public void onDestroy() {
         exitNodesLoader.shutdown();
+        mihomoCalls.shutdown();
         super.onDestroy();
     }
 
@@ -344,20 +350,28 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
     }
 
     private void handleMihomoPick(ExitNodePickerAdapter.Entry entry) {
-        try {
-            if (entry.routeId == null) {
-                serviceAccessor.pixiuClearNode();
-            } else {
-                serviceAccessor.pixiuSelectNode(entry.routeId);
-            }
-            markMihomoSelection();
-            refreshLogs();
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to switch Mihomo node", e);
-            Toast.makeText(requireContext(),
-                    getString(R.string.exit_node_switch_failed, e.getMessage()),
-                    Toast.LENGTH_SHORT).show();
+        ServiceAccessor accessor = serviceAccessor;
+        if (accessor == null) {
+            return;
         }
+        mihomoCalls.submit(() -> {
+            try {
+                if (entry.routeId == null) {
+                    accessor.pixiuClearNode();
+                } else {
+                    accessor.pixiuSelectNode(entry.routeId);
+                }
+                postIfAlive(() -> {
+                    markMihomoSelection();
+                    refreshLogs();
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to switch Mihomo node", e);
+                postIfAlive(() -> Toast.makeText(requireContext(),
+                        getString(R.string.exit_node_switch_failed, e.getMessage()),
+                        Toast.LENGTH_SHORT).show());
+            }
+        });
     }
 
     private void markMihomoSelection() {
@@ -379,19 +393,70 @@ public class ExitNodePickerSheet extends BottomSheetDialogFragment {
         if (binding == null || binding.mihomoPanel.getVisibility() != View.VISIBLE) {
             return;
         }
+        mihomoCalls.request();
+    }
+
+    private void fetchLogs() {
+        ServiceAccessor accessor = serviceAccessor;
         String text = "";
         try {
-            if (serviceAccessor != null) {
-                text = serviceAccessor.pixiuLogs();
+            if (accessor != null) {
+                text = accessor.pixiuLogs();
             }
         } catch (Exception e) {
             Log.w(TAG, "mihomo logs", e);
         }
-        if (text == null || text.isEmpty()) {
-            binding.mihomoLogs.setText(getString(R.string.mihomo_logs_empty));
-        } else {
-            binding.mihomoLogs.setText(text);
+        String shown = text;
+        postIfAlive(() -> {
+            if (binding.mihomoPanel.getVisibility() != View.VISIBLE) {
+                return;
+            }
+            if (shown == null || shown.isEmpty()) {
+                binding.mihomoLogs.setText(getString(R.string.mihomo_logs_empty));
+            } else {
+                binding.mihomoLogs.setText(shown);
+            }
+        });
+    }
+
+    private void copySupportLogs() {
+        ServiceAccessor accessor = serviceAccessor;
+        if (accessor == null) {
+            return;
         }
+        mihomoCalls.submit(() -> {
+            final String copied;
+            try {
+                String text = accessor.pixiuSupportLog();
+                copied = text == null ? "" : text;
+            } catch (Exception e) {
+                Log.w(TAG, "support log", e);
+                return;
+            }
+            postIfAlive(() -> {
+                ClipboardManager clipboard = (ClipboardManager) requireContext()
+                        .getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard == null) {
+                    return;
+                }
+                clipboard.setPrimaryClip(ClipData.newPlainText("pixiu-logs", copied));
+                Toast.makeText(requireContext(), R.string.ssh_copy_done, Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    private void postIfAlive(Runnable action) {
+        SheetExitNodePickerBinding current = binding;
+        View root = current != null ? current.getRoot() : null;
+        if (root == null) {
+            return;
+        }
+        root.post(() -> {
+            if (!isAdded() || binding == null) {
+                return;
+            }
+            action.run();
+        });
     }
 
     private void showMihomoStatus(String text, boolean loading) {
