@@ -85,6 +85,9 @@ func (e *Engine) SetOverlayDNS(resolver string, suffixes []string) error {
 	if selected == "" || !hasRuntime {
 		return nil
 	}
+	if err := e.remerge(); err != nil {
+		return err
+	}
 	return e.Select(selected)
 }
 
@@ -195,12 +198,10 @@ func (e *Engine) apply(rt *Runtime) error {
 	return nil
 }
 
-// Select switches the active proxy inside the subscription group.
-// The server must be a NetBird address. The switch does not restart NetBird.
+// Select switches the active proxy inside the already loaded subscription group.
+// It does not reload Mihomo or restart NetBird. With no protect hook and no
+// physical interface, it returns an error and leaves the selection empty.
 func (e *Engine) Select(name string) error {
-	if err := e.remerge(); err != nil {
-		return err
-	}
 	e.mu.Lock()
 	rt := e.runtime
 	group := e.group
@@ -221,6 +222,10 @@ func (e *Engine) Select(name string) error {
 	}
 	if strings.TrimSpace(node.Server) == "" {
 		return fmt.Errorf("refusing %s: proxy server is empty", name)
+	}
+	iface := physicalInterface()
+	if protect == nil && iface == "" {
+		return errors.New("no egress for the mihomo exit")
 	}
 
 	proxy, ok := tunnel.Proxies()[group]
@@ -243,7 +248,7 @@ func (e *Engine) Select(name string) error {
 	e.mu.Lock()
 	stay := e.stayLocked()
 	e.mu.Unlock()
-	installDialHook(stay, protect, physicalInterface())
+	installDialHook(stay, protect, iface)
 	e.mu.Lock()
 	e.selected = name
 	e.notice = ""
