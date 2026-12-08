@@ -89,7 +89,7 @@ func TestBuildRuntimeInvalid(t *testing.T) {
 	}
 }
 
-func TestBuildRuntimeStripsProvidersAndGeoRules(t *testing.T) {
+func TestBuildRuntimeKeepsProvidersAndGeoRules(t *testing.T) {
 	raw := []byte(`
 proxies:
   - {name: exit, type: ss, server: 100.64.0.8, port: 443}
@@ -123,17 +123,17 @@ rules:
 	if err := yaml.Unmarshal(rt.YAML, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := doc["proxy-providers"]; ok {
-		t.Fatal("proxy-providers survived")
+	if _, ok := doc["proxy-providers"]; !ok {
+		t.Fatal("proxy-providers were removed")
 	}
-	if _, ok := doc["rule-providers"]; ok {
-		t.Fatal("rule-providers survived")
+	if _, ok := doc["rule-providers"]; !ok {
+		t.Fatal("rule-providers were removed")
 	}
-	if _, ok := doc["sub-rules"]; ok {
-		t.Fatal("sub-rules survived")
+	if _, ok := doc["sub-rules"]; !ok {
+		t.Fatal("sub-rules were removed")
 	}
 	rules, _ := doc["rules"].([]any)
-	if len(rules) != 1 || rules[0] != "MATCH,Proxy" {
+	if len(rules) != 3 || rules[0] != "GEOIP,CN,DIRECT" || rules[1] != "RULE-SET,geos,DIRECT" || rules[2] != "MATCH,Proxy" {
 		t.Fatalf("rules %#v", doc["rules"])
 	}
 	groups, _ := doc["proxy-groups"].([]any)
@@ -147,11 +147,8 @@ rules:
 	if proxy == nil {
 		t.Fatal("Proxy group missing")
 	}
-	if _, ok := proxy["use"]; ok {
-		t.Fatal("provider use survived")
-	}
-	if doc["geo-auto-update"] != false {
-		t.Fatalf("geo-auto-update %#v", doc["geo-auto-update"])
+	if _, ok := proxy["use"]; !ok {
+		t.Fatal("provider use was removed")
 	}
 }
 

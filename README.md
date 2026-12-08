@@ -7,6 +7,15 @@ The root `LICENSE` is the upstream NetBird BSD-3-Clause text. `management/`, `si
 ## Layout
 
 - `netbird/` — NetBird. The TUN keeps overlay prefixes (`100.64.0.0/10` and IPv6 ULA) and diverts everything else to Mihomo.
+
+## Exit
+
+One decision, in `bridge/policy.go`.
+
+- Overlay addresses stay on NetBird. A selected NetBird network stays when it is not `0.0.0.0/0` or `::/0`.
+- Mihomo is the default exit. The subscription's rules decide that traffic, including `RULE-SET`, `GEOIP`, and `GEOSITE`. A selected NetBird default route is not a second exit.
+- A dial to a stayed address enters NetBird. Every other Mihomo socket leaves the tunnel, through `VpnService.protect` or by binding the physical interface.
+- While a Mihomo node is selected, Mihomo resolves names, so a domain rule sees the name. NetBird resolves overlay names.
 - `bridge/` — `github.com/pixiu/mihomo-bridge`, pinned to Mihomo `v1.19.32`. NetBird requires it with `replace => ../bridge`.
 - `android-client/` and `ios-client/` — mobile apps. `android-client/netbird` and `ios-client/netbird-core` are symlinks to `../netbird`. tvOS has no Mihomo.
 - `verge/` — the Pixiu desktop app. The NetBird page reads the local daemon over its unix socket or Windows named pipe and merges peer public addresses into the runtime config only.
