@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"slices"
 	"strings"
 	"sync"
 
@@ -70,27 +69,16 @@ func (e *Engine) SetStay(prefixes []netip.Prefix) {
 }
 
 // SetOverlayDNS records the NetBird resolver and the suffixes it answers.
-// A running exit reloads so the next lookup uses them.
+// It does not reload Mihomo. A reload suspends the tunnel and drops the
+// connections the selected node is carrying.
 func (e *Engine) SetOverlayDNS(resolver string, suffixes []string) error {
 	resolver = strings.TrimSpace(resolver)
 	suffixes = normalizeSuffixes(suffixes)
 	e.mu.Lock()
-	if e.resolver == resolver && slices.Equal(e.suffixes, suffixes) {
-		e.mu.Unlock()
-		return nil
-	}
 	e.resolver = resolver
 	e.suffixes = suffixes
-	selected := e.selected
-	hasRuntime := e.runtime != nil
 	e.mu.Unlock()
-	if selected == "" || !hasRuntime {
-		return nil
-	}
-	if err := e.remerge(); err != nil {
-		return err
-	}
-	return e.Select(selected)
+	return nil
 }
 
 func (e *Engine) stayLocked() []netip.Prefix {
@@ -340,18 +328,6 @@ func (e *Engine) stopExit(notice string) {
 	e.notice = notice
 	e.mu.Unlock()
 	e.Clear()
-}
-
-func (e *Engine) remerge() error {
-	e.mu.Lock()
-	rt := e.runtime
-	key := e.underlayKeyLocked()
-	changed := rt != nil && key != e.mergedKey
-	e.mu.Unlock()
-	if !changed {
-		return nil
-	}
-	return e.apply(rt)
 }
 
 func (e *Engine) merged(yaml []byte) ([]byte, string, error) {

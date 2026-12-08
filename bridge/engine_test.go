@@ -213,6 +213,75 @@ rules:
 	}
 }
 
+func TestSubscriptionListenersStayClosed(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	body := []byte(`
+mixed-port: 1080
+port: 7890
+socks-port: 7891
+allow-lan: true
+dns:
+  enable: true
+  listen: 0.0.0.0:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - 1.1.1.1
+proxies:
+  - {name: a, type: ss, server: 127.0.0.1, port: 1, cipher: aes-128-gcm, password: secret}
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	logs := Logs()
+	if strings.Contains(logs, "listening at") || strings.Contains(logs, ":1080") || strings.Contains(logs, ":1053") {
+		t.Fatalf("subscription listeners started:\n%s", logs)
+	}
+}
+
+func TestOverlayDNSDoesNotReload(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	e.SetProtectFunc(func(int) bool { return true })
+	body := []byte(`
+proxies:
+  - {name: a, type: ss, server: 1.1.1.1, port: 1, cipher: aes-128-gcm, password: secret}
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Select("a"); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "pixiu-overlay-dns-marker"
+	mlog.Infoln(marker)
+	waitForLog(t, marker)
+	if err := e.SetOverlayDNS("100.64.0.1", []string{"netbird.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if e.SelectedNode() != "a" {
+		t.Fatalf("selected = %s", e.SelectedNode())
+	}
+	const done = "pixiu-overlay-dns-done"
+	mlog.Infoln(done)
+	logs := waitForLog(t, done)
+	start := strings.Index(logs, marker)
+	end := strings.Index(logs, done)
+	if start < 0 || end < start {
+		t.Fatalf("log window = %q", logs)
+	}
+	if strings.Contains(logs[start:end], "Start initial configuration") {
+		t.Fatalf("overlay dns reloaded mihomo:\n%s", logs[start:end])
+	}
+}
+
 func TestRepeatApplyDoesNotReload(t *testing.T) {
 	if err := PrepareHome(t.TempDir()); err != nil {
 		t.Fatal(err)

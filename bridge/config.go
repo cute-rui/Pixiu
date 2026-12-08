@@ -161,6 +161,15 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 	tun["auto-route"] = false
 	tun["auto-detect-interface"] = false
 	doc["tun"] = tun
+	// The phone is the TUN, not a local proxy. A subscription that opens
+	// these listeners binds [::]:1080 and [::]:1053 inside the VPN process.
+	for _, key := range []string{"port", "socks-port", "redir-port", "tproxy-port", "mixed-port"} {
+		doc[key] = 0
+	}
+	doc["allow-lan"] = false
+	if dns, ok := doc["dns"].(map[string]any); ok {
+		delete(dns, "listen")
+	}
 	// Rule mode keeps the profile rules in charge of the selected node.
 	doc["mode"] = "rule"
 	doc["log-level"] = "info"
