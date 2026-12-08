@@ -152,6 +152,16 @@ android {
         viewBinding = true
         buildConfig = true
     }
+
+    // Store the native library compressed in the APK. targetSdk 36 otherwise
+    // ships it uncompressed and 16 KB aligned, which makes the download about
+    // as large as the .so. Compressed libraries are extracted on install and
+    // are not subject to the 16 KB page check.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {

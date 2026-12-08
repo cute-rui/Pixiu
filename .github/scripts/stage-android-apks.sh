@@ -59,6 +59,8 @@ for abi in "${want[@]}"; do
     echo "missing $abi release apk" >&2
     exit 1
   fi
+  bytes=$(stat -c%s "$dest/pixiu-android-${abi}.apk")
+  echo "apk pixiu-android-${abi}.apk ${bytes} bytes"
 done
 
 if [ "${#staged[@]}" -ne "${#want[@]}" ]; then
