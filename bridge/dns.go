@@ -30,8 +30,16 @@ func ensureDNS(root *yaml.Node, dns OverlayDNS) {
 	if mode := mappingGet(block, "enhanced-mode"); mode != nil && strings.EqualFold(mode.Value, "normal") {
 		mappingSet(block, "enhanced-mode", &yaml.Node{Kind: yaml.ScalarNode, Value: "redir-host"})
 	}
-	if ns := mappingGet(block, "nameserver"); ns != nil && ns.Kind == yaml.SequenceNode && len(ns.Content) == 0 {
-		ns.Content = append(ns.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "1.1.1.1"})
+	// Mihomo rejects dns.enable without a nameserver. A subscription that has
+	// no dns block still has to load.
+	ns := mappingGet(block, "nameserver")
+	if ns == nil || ns.Kind != yaml.SequenceNode || len(ns.Content) == 0 {
+		mappingSet(block, "nameserver", &yaml.Node{
+			Kind: yaml.SequenceNode,
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Value: "1.1.1.1"},
+			},
+		})
 	}
 
 	addr, err := netip.ParseAddr(strings.TrimSpace(dns.Resolver))
