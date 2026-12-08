@@ -64,8 +64,9 @@ type DnsReadyListener interface {
 
 // TunSettings is a snapshot of the settings the TUN device is rebuilt with
 type TunSettings struct {
-	Routes        string
-	SearchDomains string
+	Routes         string
+	SearchDomains  string
+	RoutingDomains string
 }
 
 func init() {
@@ -298,8 +299,9 @@ func (c *Client) GetTunSettings() (*TunSettings, error) {
 
 	routes, searchDomains := e.TunSettings()
 	return &TunSettings{
-		Routes:        strings.Join(routes, ";"),
-		SearchDomains: strings.Join(searchDomains, ";"),
+		Routes:         strings.Join(routes, ";"),
+		SearchDomains:  strings.Join(searchDomains, ";"),
+		RoutingDomains: strings.Join(e.RoutingDomains(), ";"),
 	}, nil
 }
 

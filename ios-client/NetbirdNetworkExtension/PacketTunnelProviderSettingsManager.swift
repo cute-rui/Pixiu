@@ -18,6 +18,7 @@ class PacketTunnelProviderSettingsManager {
     private var ipv6Routes: [NEIPv6Route]?
     private var dnsSettings: NEDNSSettings?
     private var netbirdResolver = ""
+    private var routingDomains: [String] = []
     private var needFallbackNS: Bool = false
     private var containsDefaultRoute: Bool = false
     private var pixiuDefaultRoute: Bool = false
@@ -52,6 +53,7 @@ class PacketTunnelProviderSettingsManager {
 
     func setDNS(config: HostDNSConfig) {
         netbirdResolver = config.serverIP
+        routingDomains = config.domains.filter { !$0.disabled }.map(\.domain)
         let dnsSettings = NEDNSSettings(servers: [config.serverIP])
 
         // Always route all DNS through the tunnel on iOS.
@@ -114,7 +116,7 @@ class PacketTunnelProviderSettingsManager {
     }
 
     func pixiuOverlaySuffixes() -> String {
-        (dnsSettings?.searchDomains ?? []).joined(separator: "\n")
+        routingDomains.joined(separator: "\n")
     }
 
     private func ipv4PrefixBits(_ mask: String) -> Int? {

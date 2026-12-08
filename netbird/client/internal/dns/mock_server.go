@@ -72,6 +72,10 @@ func (m *MockServer) SearchDomains() []string {
 	return make([]string, 0)
 }
 
+func (m *MockServer) RoutingDomains() []string {
+	return make([]string, 0)
+}
+
 func (m *MockServer) UpdateServerConfig(domains dnsconfig.ServerDomains) error {
 	if m.UpdateServerConfigFunc != nil {
 		return m.UpdateServerConfigFunc(domains)

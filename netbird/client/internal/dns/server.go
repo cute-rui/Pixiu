@@ -78,6 +78,7 @@ type Server interface {
 	UpdateDNSServer(serial uint64, update nbdns.Config) error
 	OnUpdatedHostDNSServer(addrs []netip.AddrPort)
 	SearchDomains() []string
+	RoutingDomains() []string
 	UpdateServerConfig(domains dnsconfig.ServerDomains) error
 	PopulateManagementDomain(mgmtURL *url.URL) error
 	SetRouteSources(selected, active func() route.HAMap)
@@ -620,6 +621,21 @@ func (s *DefaultServer) searchDomains() []string {
 		searchDomains = append(searchDomains, dConf.Domain)
 	}
 	return searchDomains
+}
+
+// RoutingDomains is every zone NetBird answers, including match-only zones.
+// Search domains omit match-only zones so the OS does not append them to every name.
+func (s *DefaultServer) RoutingDomains() []string {
+	s.mux.Lock()
+	defer s.mux.Unlock()
+	var domains []string
+	for _, dConf := range s.currentConfig.Domains {
+		if dConf.Disabled {
+			continue
+		}
+		domains = append(domains, dConf.Domain)
+	}
+	return domains
 }
 
 func (s *DefaultServer) UpdateServerConfig(domains dnsconfig.ServerDomains) error {

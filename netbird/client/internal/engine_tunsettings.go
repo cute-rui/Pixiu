@@ -18,3 +18,14 @@ func (e *Engine) TunSettings() ([]string, []string) {
 
 	return routes, searchDomains
 }
+
+// RoutingDomains is the zones the NetBird resolver answers, including match-only zones.
+func (e *Engine) RoutingDomains() []string {
+	e.syncMsgMux.Lock()
+	dnsServer := e.dnsServer
+	e.syncMsgMux.Unlock()
+	if dnsServer == nil {
+		return nil
+	}
+	return dnsServer.RoutingDomains()
+}

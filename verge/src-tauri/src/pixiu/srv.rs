@@ -501,7 +501,6 @@ pub fn normalize_subscription(raw: &[u8]) -> Result<String, String> {
         Value::Sequence(excludes.into_iter().map(Value::from).collect()),
     );
     map.insert(Value::from("tun"), Value::Mapping(tun));
-    map.insert(Value::from("geo-auto-update"), Value::from(false));
     if map
         .get(Value::from("mode"))
         .and_then(Value::as_str)
@@ -1474,6 +1473,7 @@ tun:
   route-exclude-address:
     - 1.2.3.4/32
     - 100.64.0.0/10
+geo-auto-update: true
 rules:
   - GEOIP,CN,DIRECT
   - GEOSITE,cn,DIRECT
@@ -1532,7 +1532,7 @@ rules:
         assert_eq!(excluded, vec!["1.2.3.4/32", "100.64.0.0/10", "fc00::/7"]);
         assert_eq!(
             map.get(Value::from("geo-auto-update")).and_then(Value::as_bool),
-            Some(false)
+            Some(true)
         );
 
         let empty_rules = br#"

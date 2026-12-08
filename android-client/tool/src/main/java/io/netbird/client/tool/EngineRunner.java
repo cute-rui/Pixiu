@@ -593,7 +593,13 @@ class EngineRunner {
     void publishOverlayDNS(String resolver, String suffixes) {
         if (suffixes == null) {
             TunSettings settings = getTunSettings();
-            suffixes = settings == null || settings.getSearchDomains() == null ? "" : settings.getSearchDomains();
+            if (settings == null) {
+                suffixes = "";
+            } else if (settings.getRoutingDomains() != null && !settings.getRoutingDomains().isEmpty()) {
+                suffixes = settings.getRoutingDomains();
+            } else {
+                suffixes = settings.getSearchDomains() == null ? "" : settings.getSearchDomains();
+            }
         }
         try {
             goClient.pixiuSetOverlayDNS(resolver == null ? "" : resolver, suffixes);
