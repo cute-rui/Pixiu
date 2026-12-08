@@ -27,7 +27,7 @@ tun:
 		"fd12::1:51820",
 		"2001:db8::1",
 		"relay.example:443",
-	})
+	}, OverlayDNS{})
 	if err != nil {
 		t.Fatal(err)
 	}

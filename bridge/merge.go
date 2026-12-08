@@ -13,7 +13,9 @@ import (
 // addresses above MATCH, excludes those addresses from tun routes, and pins
 // literal overlay proxy servers to iface. Overlay prefixes themselves are not
 // excluded. An empty iface skips the pin. The profile's other rules stay.
-func MergeRuntime(cfg []byte, iface string, endpoints []string) ([]byte, error) {
+// dns enables Mihomo resolution without removing the subscription dns block.
+// Overlay suffixes use the NetBird resolver as a direct nameserver.
+func MergeRuntime(cfg []byte, iface string, endpoints []string, dns OverlayDNS) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(cfg, &doc); err != nil {
 		return nil, err
@@ -28,6 +30,7 @@ func MergeRuntime(cfg []byte, iface string, endpoints []string) ([]byte, error) 
 	if iface != "" {
 		pinOverlayProxies(root, iface)
 	}
+	ensureDNS(root, dns)
 	return yaml.Marshal(&doc)
 }
 

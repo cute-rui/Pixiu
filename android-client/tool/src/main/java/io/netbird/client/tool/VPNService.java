@@ -665,6 +665,8 @@ public class VPNService extends android.net.VpnService {
         if (!force && !currentTUNParameters.didChange(routes, searchDomains)) {
             return;
         }
+        engineRunner.publishStayRoutes(routes);
+        engineRunner.publishOverlayDNS(currentTUNParameters.dns, searchDomains);
 
         var iface = new IFace(VPNService.this);
         try {

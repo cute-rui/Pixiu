@@ -42,6 +42,21 @@ func (c *Client) PixiuDiscoverSubscription(managementURL, dnsServers string) (st
 	return pixiu.DiscoverSubscription(context.Background(), managementURL, dnsServers)
 }
 
+// PixiuSetRoutes records the selected TUN prefixes. Default routes are ignored.
+func (c *Client) PixiuSetRoutes(routes string) {
+	pixiu.SetStayPrefixes(routes)
+}
+
+// PixiuSetOverlayDNS points overlay suffixes at the NetBird resolver.
+func (c *Client) PixiuSetOverlayDNS(resolver, suffixes string) error {
+	return pixiu.SetOverlayDNS(resolver, suffixes)
+}
+
+// PixiuDNS is the VPN DNS address Mihomo answers while it owns the default route.
+func (c *Client) PixiuDNS() string {
+	return pixiu.DNSAddress()
+}
+
 // PixiuSelectNode switches the Mihomo exit to name.
 // The NetBird engine keeps running; only the Mihomo outbound changes.
 func (c *Client) PixiuSelectNode(name string) error {

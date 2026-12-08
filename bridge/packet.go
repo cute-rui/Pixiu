@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/sing"
 	"github.com/metacubex/mihomo/tunnel"
@@ -158,6 +160,12 @@ func forwardTCP(ctx context.Context, handler *sing.ListenerHandler, req *mips.TC
 	if err != nil {
 		return
 	}
+	if flow.Destination.Port() == 53 {
+		go func() {
+			_ = resolver.RelayDnsConn(ctx, conn, resolver.DefaultDnsReadTimeout)
+		}()
+		return
+	}
 	meta := M.Metadata{
 		Source:      M.SocksaddrFromNetIP(flow.Source),
 		Destination: M.SocksaddrFromNetIP(flow.Destination),
@@ -172,6 +180,14 @@ func forwardTCP(ctx context.Context, handler *sing.ListenerHandler, req *mips.TC
 func forwardUDP(ctx context.Context, handler *sing.ListenerHandler, req *mips.UDPForwarderRequest) {
 	flow := req.Flow()
 	payload := append([]byte(nil), req.Payload()...)
+	if flow.Destination.Port() == 53 {
+		responder, err := req.DetachForReplies()
+		if err != nil {
+			return
+		}
+		go replyDNS(ctx, responder, flow.Destination, payload)
+		return
+	}
 	responder, err := req.DetachForReplies()
 	if err != nil {
 		return
@@ -184,6 +200,14 @@ func forwardUDP(ctx context.Context, handler *sing.ListenerHandler, req *mips.UD
 	}, func(N.PacketConn) N.PacketWriter {
 		return udpBack{responder: responder}
 	})
+}
+
+func replyDNS(ctx context.Context, responder *mips.UDPForwarderResponder, dest netip.AddrPort, payload []byte) {
+	msg, err := resolver.RelayDnsPacket(ctx, payload, make([]byte, resolver.SafeDnsPacketSize))
+	if err != nil || len(msg) == 0 {
+		return
+	}
+	_, _ = responder.ReplyFrom(msg, dest)
 }
 
 type udpBack struct {

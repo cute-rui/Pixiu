@@ -34,6 +34,13 @@ class IFace implements TunAdapter {
     /** When true, createTun installs 0.0.0.0/0 and ::/0 without selectRoute. */
     static volatile boolean mihomoDefaultRoute;
 
+    /** Matches bridge.DNSAddress. EngineRunner replaces it from PixiuDNS. */
+    static final String MIHOMO_DNS = "172.19.0.2";
+    static volatile String mihomoDNS = MIHOMO_DNS;
+
+    /** NetBird resolver passed into the tunnel. Mihomo uses it for overlay suffixes. */
+    static volatile String netbirdResolver = "";
+
     /** Public peer endpoints, one CIDR per entry. Overlay prefixes are not listed. */
     static volatile List<String> mihomoExcludedRoutes = Collections.emptyList();
 
@@ -42,6 +49,13 @@ class IFace implements TunAdapter {
 
     static void setMihomoDefaultRoute(boolean enabled) {
         mihomoDefaultRoute = enabled;
+    }
+
+    static void setMihomoDNS(String address) {
+        if (address == null || address.trim().isEmpty()) {
+            return;
+        }
+        mihomoDNS = address.trim();
     }
 
     static void setMihomoRouteRefresh(Runnable refresh) {
@@ -157,11 +171,13 @@ class IFace implements TunAdapter {
      * which case the OS could not reach it.
      */
     private void prepareDnsSetting(VpnService.Builder builder, String dns) {
-        if(dns == null) {
-            return;
+        if (dns == null) {
+            dns = "";
         }
-
-        if(dns.isEmpty()) {
+        netbirdResolver = dns;
+        // Mihomo has to see the query, or a domain rule only sees the address.
+        final String server = mihomoDefaultRoute ? mihomoDNS : dns;
+        if (server.isEmpty()) {
             return;
         }
 
@@ -178,7 +194,7 @@ class IFace implements TunAdapter {
             // falls back to plain DNS when a resolver has no TLS, and Off never
             // asks, so in both the tunnel resolver works.
             if (DNSWatch.shouldAddTunnelResolver(privateDnsHost)) {
-                builder.addDnsServer(dns);
+                builder.addDnsServer(server);
             } else {
                 Log.d(LOGTAG, "private dns hostname " + privateDnsHost
                         + " is set, leaving the tunnel resolver out");

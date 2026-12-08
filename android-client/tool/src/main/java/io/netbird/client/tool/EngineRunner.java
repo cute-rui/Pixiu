@@ -60,6 +60,7 @@ class EngineRunner {
         } catch (Exception e) {
             Log.e(LOGTAG, "failed to set mihomo home", e);
         }
+        IFace.setMihomoDNS(goClient.pixiuDNS());
 
         // The engine reads MDM-managed values through this. Registering it on the
         // client covers every config read the run loop makes, including the ones
@@ -499,6 +500,7 @@ class EngineRunner {
         Log.d(LOGTAG, String.format("selecting route: %s", route));
         try {
             goClient.selectRoute(route);
+            publishStayRoutes();
         } catch (Exception e) {
             Log.e(LOGTAG, "goClient error", e);
             notifyError(e);
@@ -535,6 +537,8 @@ class EngineRunner {
     }
 
     public void pixiuSelectNode(String name) throws Exception {
+        publishStayRoutes();
+        publishOverlayDNS(IFace.netbirdResolver, null);
         goClient.pixiuSelectNode(name);
         IFace.setMihomoDefaultRoute(true);
         publishPixiuExcludes();
@@ -566,10 +570,35 @@ class EngineRunner {
         Log.d(LOGTAG, String.format("deselecting route: %s", route));
         try {
             goClient.deselectRoute(route);
+            publishStayRoutes();
         } catch (Exception e) {
             Log.e(LOGTAG, "goClient error", e);
             notifyError(e);
             throw e;
+        }
+    }
+
+    void publishStayRoutes() {
+        TunSettings settings = getTunSettings();
+        if (settings == null || settings.getRoutes() == null) {
+            return;
+        }
+        goClient.pixiuSetRoutes(settings.getRoutes());
+    }
+
+    void publishStayRoutes(String routes) {
+        goClient.pixiuSetRoutes(routes == null ? "" : routes);
+    }
+
+    void publishOverlayDNS(String resolver, String suffixes) {
+        if (suffixes == null) {
+            TunSettings settings = getTunSettings();
+            suffixes = settings == null || settings.getSearchDomains() == null ? "" : settings.getSearchDomains();
+        }
+        try {
+            goClient.pixiuSetOverlayDNS(resolver == null ? "" : resolver, suffixes);
+        } catch (Exception e) {
+            Log.w(LOGTAG, "overlay dns", e);
         }
     }
 

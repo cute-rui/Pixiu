@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 
@@ -27,6 +29,9 @@ type Engine struct {
 	running    bool
 	iface      string
 	endpoints  []string
+	stay       []netip.Prefix
+	resolver   string
+	suffixes   []string
 	mergedKey  string
 	notice     string
 	packets    packetStack
@@ -45,6 +50,49 @@ func (e *Engine) Protect() ProtectFunc {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.protect
+}
+
+// SetStay records non-default NetBird networks. Dials to those addresses stay
+// inside the tunnel. A selected node picks the list up immediately.
+func (e *Engine) SetStay(prefixes []netip.Prefix) {
+	e.mu.Lock()
+	e.stay = append([]netip.Prefix(nil), prefixes...)
+	selected := e.selected
+	protect := e.protect
+	stay := e.stayLocked()
+	e.mu.Unlock()
+	if selected == "" {
+		return
+	}
+	installDialHook(stay, protect, physicalInterface())
+}
+
+// SetOverlayDNS records the NetBird resolver and the suffixes it answers.
+// A running exit reloads so the next lookup uses them.
+func (e *Engine) SetOverlayDNS(resolver string, suffixes []string) error {
+	resolver = strings.TrimSpace(resolver)
+	suffixes = normalizeSuffixes(suffixes)
+	e.mu.Lock()
+	if e.resolver == resolver && slices.Equal(e.suffixes, suffixes) {
+		e.mu.Unlock()
+		return nil
+	}
+	e.resolver = resolver
+	e.suffixes = suffixes
+	selected := e.selected
+	hasRuntime := e.runtime != nil
+	e.mu.Unlock()
+	if selected == "" || !hasRuntime {
+		return nil
+	}
+	return e.Select(selected)
+}
+
+func (e *Engine) stayLocked() []netip.Prefix {
+	if len(e.stay) == 0 {
+		return nil
+	}
+	return append([]netip.Prefix(nil), e.stay...)
 }
 
 // SetUnderlay records the NetBird interface and peer public endpoints used to
@@ -192,7 +240,10 @@ func (e *Engine) Select(name string) error {
 	if err := e.packets.start(); err != nil {
 		return err
 	}
-	installDialHook(nil, protect, physicalInterface())
+	e.mu.Lock()
+	stay := e.stayLocked()
+	e.mu.Unlock()
+	installDialHook(stay, protect, physicalInterface())
 	e.mu.Lock()
 	e.selected = name
 	e.notice = ""
@@ -288,9 +339,10 @@ func (e *Engine) merged(yaml []byte) ([]byte, string, error) {
 	e.mu.Lock()
 	iface := e.iface
 	endpoints := append([]string(nil), e.endpoints...)
+	dns := OverlayDNS{Resolver: e.resolver, Suffixes: append([]string(nil), e.suffixes...)}
 	key := e.underlayKeyLocked()
 	e.mu.Unlock()
-	out, err := MergeRuntime(yaml, iface, endpoints)
+	out, err := MergeRuntime(yaml, iface, endpoints, dns)
 	if err != nil {
 		return nil, "", err
 	}
@@ -298,7 +350,7 @@ func (e *Engine) merged(yaml []byte) ([]byte, string, error) {
 }
 
 func (e *Engine) underlayKeyLocked() string {
-	return e.iface + "\n" + strings.Join(e.endpoints, "\n")
+	return e.iface + "\n" + strings.Join(e.endpoints, "\n") + "\n" + e.resolver + "\n" + strings.Join(e.suffixes, ",")
 }
 
 func (e *Engine) hasNode(name string) bool {

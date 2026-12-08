@@ -5,6 +5,8 @@ package pixiu
 import (
 	"context"
 	"io"
+	"net/netip"
+	"strings"
 	"sync"
 
 	"github.com/pixiu/mihomo-bridge"
@@ -16,6 +18,7 @@ import (
 type Controller struct {
 	engine *bridge.Engine
 	device *device.FilteredDevice
+	extra  []netip.Prefix
 }
 
 var (
@@ -117,6 +120,37 @@ func ClearNode() {
 	controller.applyDivertLocked()
 }
 
+// SetStayPrefixes records the TUN route list. Default routes are dropped.
+// While a Mihomo node is selected, the remaining prefixes stay on WireGuard.
+func SetStayPrefixes(routes string) {
+	prefixes := bridge.StayPrefixes(routes)
+	mu.Lock()
+	defer mu.Unlock()
+	controller.extra = prefixes
+	controller.engine.SetStay(prefixes)
+	controller.applyDivertLocked()
+}
+
+// SetOverlayDNS tells Mihomo to ask the NetBird resolver for these suffixes.
+// The dial stays in the tunnel because the resolver is an overlay address.
+func SetOverlayDNS(resolver, suffixes string) error {
+	return current().engine.SetOverlayDNS(resolver, splitList(suffixes))
+}
+
+// DNSAddress is the VPN DNS server while Mihomo owns the default route.
+func DNSAddress() string {
+	return bridge.DNSAddress
+}
+
+func splitList(text string) []string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return r == ';' || r == ',' || r == '\n' || r == ' ' || r == '\t'
+	})
+}
+
 func (c *Controller) applyDivertLocked() {
 	if c.device == nil {
 		return
@@ -125,7 +159,7 @@ func (c *Controller) applyDivertLocked() {
 		c.device.SetDivert(nil, nil)
 		return
 	}
-	c.device.SetDivert(packetSink{engine: c.engine}, nil)
+	c.device.SetDivert(packetSink{engine: c.engine}, c.extra)
 }
 
 type packetSink struct {

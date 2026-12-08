@@ -132,6 +132,50 @@ func (f *orderFilter) SetUDPPacketHook(netip.Addr, uint16, func([]byte) bool) {}
 
 func (f *orderFilter) SetTCPPacketHook(netip.Addr, uint16, func([]byte) bool) {}
 
+func TestReadDivertsExtraPrefix(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tun := mocks.NewMockDevice(ctrl)
+
+	kept := ipv4([4]byte{8, 8, 8, 8})
+	diverted := ipv4([4]byte{1, 1, 1, 1})
+	offset := 16
+
+	tun.EXPECT().Read(gomock.Any(), gomock.Any(), offset).DoAndReturn(
+		func(bufs [][]byte, sizes []int, offset int) (int, error) {
+			bufs[0] = append(make([]byte, offset), kept...)
+			sizes[0] = len(kept)
+			bufs[1] = append(make([]byte, offset), diverted...)
+			sizes[1] = len(diverted)
+			return 2, nil
+		},
+	)
+
+	sink := &recordSink{}
+	wrapped := newDeviceFilter(tun)
+	wrapped.SetDivert(sink, []netip.Prefix{netip.MustParsePrefix("8.0.0.0/9")})
+
+	bufs := [][]byte{{}, {}}
+	sizes := []int{0, 0}
+	n, err := wrapped.Read(bufs, sizes, offset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("wireguard packet count = %d, want 1", n)
+	}
+	got, ok := PacketDestination(bufs[0][offset : offset+sizes[0]])
+	if !ok || got.String() != "8.8.8.8" {
+		t.Fatalf("kept packet dest = %s ok=%v", got, ok)
+	}
+	if len(sink.packets) != 1 {
+		t.Fatalf("diverted %d packets", len(sink.packets))
+	}
+	div, ok := PacketDestination(sink.packets[0])
+	if !ok || div.String() != "1.1.1.1" {
+		t.Fatalf("diverted dest = %s ok=%v", div, ok)
+	}
+}
+
 func TestReadDivertsAfterFilter(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	tun := mocks.NewMockDevice(ctrl)
