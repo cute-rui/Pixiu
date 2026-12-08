@@ -25,6 +25,8 @@ dns:
     - https://dns.example/dns-query
   fallback:
     - 8.8.8.8
+  fallback-filter:
+    geoip: false
   nameserver-policy:
     '+.keep.example': 1.1.1.1
 `)
