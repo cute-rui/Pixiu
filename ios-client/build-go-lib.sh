@@ -187,8 +187,9 @@ if [ "$tvos" = true ]; then
 
   gomobile-netbird bind \
     -target=ios,iossimulator,tvos,tvossimulator \
+    -tags no_zerotier,no_easytier,no_tailscale \
     -bundleid=io.netbird.framework \
-    -ldflags="-X github.com/netbirdio/netbird/version.version=$version" \
+    -ldflags="-s -w -X github.com/netbirdio/netbird/version.version=$version" \
     -o "$app_path/NetBirdSDK.xcframework" \
     "$(pwd)/client/ios/NetBirdSDK"
 else
@@ -199,8 +200,9 @@ else
 
   gomobile bind \
     -target=ios,iossimulator \
+    -tags no_zerotier,no_easytier,no_tailscale \
     -bundleid=io.netbird.framework \
-    -ldflags="-X github.com/netbirdio/netbird/version.version=$version" \
+    -ldflags="-s -w -X github.com/netbirdio/netbird/version.version=$version" \
     -o "$app_path/NetBirdSDK.xcframework" \
     "$(pwd)/client/ios/NetBirdSDK"
 fi

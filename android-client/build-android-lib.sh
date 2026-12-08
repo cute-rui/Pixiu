@@ -174,11 +174,15 @@ ensure_gomobile_tools
 
 # -androidapi must match minSdkVersion in build.gradle.kts. Without it gomobile
 # defaults to API 16, which only NDK r23 and older still accept.
+# -s -w drops the Go symbol table. no_zerotier, no_easytier, and no_tailscale
+# leave those outbounds out of the .so. A subscription that names one of them
+# fails closed at runtime. Clash nodes such as ss, vmess, and trojan stay.
 CGO_ENABLED=0 gomobile bind \
   -androidapi 26 \
+  -tags no_zerotier,no_easytier,no_tailscale \
   -o "$app_path/gomobile/netbird.aar" \
   -javapkg=io.netbird.gomobile \
-  -ldflags="-linkmode=external -extldflags=-Wl,-z,max-page-size=16384 -checklinkname=0 -X golang.zx2c4.com/wireguard/ipc.socketDirectory=/data/data/io.netbird.client/cache/wireguard -X github.com/netbirdio/netbird/version.version=$version" \
+  -ldflags="-s -w -linkmode=external -extldflags=-Wl,-z,max-page-size=16384 -checklinkname=0 -X golang.zx2c4.com/wireguard/ipc.socketDirectory=/data/data/io.netbird.client/cache/wireguard -X github.com/netbirdio/netbird/version.version=$version" \
   "$(pwd)/client/android"
 
 cd - > /dev/null
