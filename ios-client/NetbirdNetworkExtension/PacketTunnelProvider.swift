@@ -1219,6 +1219,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private func pixiuSelect(_ name: String) {
         guard let adapter = adapter else { return }
         do {
+            try adapter.client.pixiuSetRoutes(tunnelManager.pixiuStayRoutes())
+            try adapter.client.pixiuSetOverlayDNS(tunnelManager.pixiuOverlayResolver(), suffixes: tunnelManager.pixiuOverlaySuffixes())
             try adapter.client.pixiuSelectNode(name, iface: pixiuPhysicalInterface())
             tunnelManager.setPixiuDefaultRoute(true)
         } catch {

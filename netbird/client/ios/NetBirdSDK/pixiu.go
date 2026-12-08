@@ -15,6 +15,16 @@ func (c *Client) PixiuUpdateSubscription(url string) (string, error) {
 	return pixiu.UpdateSubscription(context.Background(), url)
 }
 
+// PixiuSetRoutes records selected TUN prefixes. Default routes are ignored.
+func (c *Client) PixiuSetRoutes(routes string) {
+	pixiu.SetStayPrefixes(routes)
+}
+
+// PixiuSetOverlayDNS points overlay suffixes at the NetBird resolver.
+func (c *Client) PixiuSetOverlayDNS(resolver, suffixes string) error {
+	return pixiu.SetOverlayDNS(resolver, suffixes)
+}
+
 // PixiuSelectNode switches the Mihomo exit to name.
 // iface is the physical interface from the packet tunnel's current path.
 func (c *Client) PixiuSelectNode(name string, iface string) error {

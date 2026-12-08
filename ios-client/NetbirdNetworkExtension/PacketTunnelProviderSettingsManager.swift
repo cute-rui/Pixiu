@@ -17,9 +17,13 @@ class PacketTunnelProviderSettingsManager {
     private var ipv4Routes: [NEIPv4Route]?
     private var ipv6Routes: [NEIPv6Route]?
     private var dnsSettings: NEDNSSettings?
+    private var netbirdResolver = ""
     private var needFallbackNS: Bool = false
     private var containsDefaultRoute: Bool = false
     private var pixiuDefaultRoute: Bool = false
+
+    /// Same address as bridge.DNSAddress. Queries to it enter the TUN.
+    private static let pixiuDNS = "172.19.0.2"
 
     // Link-local dummy IPv6 used to satisfy NEIPv6Settings when the
     // interface has no IPv6 address but we still need a ::/0 blackhole route
@@ -47,6 +51,7 @@ class PacketTunnelProviderSettingsManager {
     }
 
     func setDNS(config: HostDNSConfig) {
+        netbirdResolver = config.serverIP
         let dnsSettings = NEDNSSettings(servers: [config.serverIP])
 
         // Always route all DNS through the tunnel on iOS.
@@ -89,6 +94,48 @@ class PacketTunnelProviderSettingsManager {
 
     func getInterfaceIP() -> String? {
         return self.interfaceIP
+    }
+
+    /// Selected networks, one prefix per line. The default route is omitted by Go.
+    func pixiuStayRoutes() -> String {
+        var lines: [String] = []
+        for route in ipv4Routes ?? [] {
+            guard let bits = ipv4PrefixBits(route.destinationSubnetMask) else { continue }
+            lines.append("\(route.destinationAddress)/\(bits)")
+        }
+        for route in ipv6Routes ?? [] {
+            lines.append("\(route.destinationAddress)/\(route.destinationNetworkPrefixLength)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    func pixiuOverlayResolver() -> String {
+        netbirdResolver
+    }
+
+    func pixiuOverlaySuffixes() -> String {
+        (dnsSettings?.searchDomains ?? []).joined(separator: "\n")
+    }
+
+    private func ipv4PrefixBits(_ mask: String) -> Int? {
+        let parts = mask.split(separator: ".").compactMap { UInt8($0) }
+        guard parts.count == 4 else { return nil }
+        var bits = 0
+        var seenZero = false
+        for part in parts {
+            var value = Int(part)
+            for _ in 0..<8 {
+                if value & 0x80 == 0 {
+                    seenZero = true
+                } else if seenZero {
+                    return nil
+                } else {
+                    bits += 1
+                }
+                value = (value << 1) & 0xff
+            }
+        }
+        return bits
     }
     
     private func updateTunnel() {
@@ -160,8 +207,13 @@ class PacketTunnelProviderSettingsManager {
                 }
                 
                 tunnelNetworkSettings.mtu = 1280
-                
-                if self.dnsSettings != nil {
+
+                if self.pixiuDefaultRoute {
+                    let mihomo = NEDNSSettings(servers: [Self.pixiuDNS])
+                    mihomo.matchDomains = self.dnsSettings?.matchDomains ?? [""]
+                    mihomo.searchDomains = self.dnsSettings?.searchDomains
+                    tunnelNetworkSettings.dnsSettings = mihomo
+                } else if self.dnsSettings != nil {
                     tunnelNetworkSettings.dnsSettings = self.dnsSettings
                 }
                 
