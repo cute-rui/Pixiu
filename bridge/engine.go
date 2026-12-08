@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ type Engine struct {
 	resolver   string
 	suffixes   []string
 	mergedKey  string
+	applied    [sha256.Size]byte
 	notice     string
 	packets    packetStack
 }
@@ -181,6 +183,13 @@ func (e *Engine) apply(rt *Runtime) error {
 	if err != nil {
 		return err
 	}
+	sum := sha256.Sum256(merged)
+	e.mu.Lock()
+	if e.running && e.applied == sum {
+		e.mu.Unlock()
+		return nil
+	}
+	e.mu.Unlock()
 	cfg, err := config.Parse(merged)
 	if err != nil {
 		return fmt.Errorf("invalid subscription: %w", err)
@@ -193,6 +202,7 @@ func (e *Engine) apply(rt *Runtime) error {
 	e.running = true
 	e.selected = ""
 	e.mergedKey = key
+	e.applied = sum
 	e.mu.Unlock()
 	e.packets.stop()
 	return nil
@@ -206,6 +216,7 @@ func (e *Engine) Select(name string) error {
 	rt := e.runtime
 	group := e.group
 	protect := e.protect
+	already := e.selected == name
 	e.mu.Unlock()
 	if rt == nil {
 		return errors.New("subscription is not loaded")
@@ -222,6 +233,9 @@ func (e *Engine) Select(name string) error {
 	}
 	if strings.TrimSpace(node.Server) == "" {
 		return fmt.Errorf("refusing %s: proxy server is empty", name)
+	}
+	if already {
+		return nil
 	}
 	iface := physicalInterface()
 	if protect == nil && iface == "" {
