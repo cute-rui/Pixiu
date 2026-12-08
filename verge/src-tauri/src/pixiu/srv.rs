@@ -438,16 +438,6 @@ pub fn normalize_subscription(raw: &[u8]) -> Result<String, String> {
     let Some(map) = doc.as_mapping_mut() else {
         return Err("invalid subscription".to_string());
     };
-    map.remove(Value::from("proxy-providers"));
-    map.remove(Value::from("rule-providers"));
-    map.remove(Value::from("sub-rules"));
-    if let Some(Value::Sequence(groups)) = map.get_mut(Value::from("proxy-groups")) {
-        for group in groups.iter_mut() {
-            if let Some(group_map) = group.as_mapping_mut() {
-                group_map.remove(Value::from("use"));
-            }
-        }
-    }
 
     let concrete = concrete_proxy_names(map);
     let group = select_group_with_nodes(map, &concrete);
@@ -473,12 +463,11 @@ pub fn normalize_subscription(raw: &[u8]) -> Result<String, String> {
         "Pixiu".to_string()
     };
 
-    let rules_bad = map.get(Value::from("rules")).is_some_and(rules_need_reset);
     let rules_empty = map
         .get(Value::from("rules"))
         .and_then(Value::as_sequence)
         .is_none_or(|seq| seq.is_empty());
-    if rules_bad || rules_empty {
+    if rules_empty {
         map.insert(
             Value::from("rules"),
             Value::Sequence(vec![Value::from(format!("MATCH,{group}"))]),
@@ -490,10 +479,27 @@ pub fn normalize_subscription(raw: &[u8]) -> Result<String, String> {
         .and_then(Value::as_mapping)
         .cloned()
         .unwrap_or_default();
-    tun.insert(Value::from("enable"), Value::from(false));
-    tun.insert(Value::from("auto-route"), Value::from(false));
     tun.insert(Value::from("stack"), Value::from("gvisor"));
     tun.insert(Value::from("auto-detect-interface"), Value::from(false));
+    let exclude_key = Value::from("route-exclude-address");
+    let mut excludes: Vec<String> = tun
+        .get(&exclude_key)
+        .and_then(Value::as_sequence)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    for prefix in ["100.64.0.0/10", "fc00::/7"] {
+        if !excludes.iter().any(|existing| existing == prefix) {
+            excludes.push(prefix.to_string());
+        }
+    }
+    tun.insert(
+        exclude_key,
+        Value::Sequence(excludes.into_iter().map(Value::from).collect()),
+    );
     map.insert(Value::from("tun"), Value::Mapping(tun));
     map.insert(Value::from("geo-auto-update"), Value::from(false));
     if map
@@ -556,19 +562,6 @@ fn select_group_with_nodes(map: &Mapping, concrete: &[String]) -> Option<String>
         }
     }
     None
-}
-
-fn rules_need_reset(rules: &Value) -> bool {
-    let Some(seq) = rules.as_sequence() else {
-        return true;
-    };
-    seq.iter().any(|rule| match rule.as_str() {
-        Some(text) => {
-            let upper = text.trim().to_ascii_uppercase();
-            upper.starts_with("GEOIP,") || upper.starts_with("GEOSITE,") || upper.starts_with("RULE-SET,")
-        }
-        None => true,
-    })
 }
 
 fn decode_subscription(raw: &[u8]) -> Result<Vec<u8>, String> {
@@ -1346,13 +1339,16 @@ mod tests {
             .iter()
             .map(|item| (item.priority, item.weight, item.target.as_str(), item.port))
             .collect();
-        assert_eq!(keys, vec![
-            (0, 5, "a.example", 443),
-            (0, 5, "b.example", 443),
-            (0, 5, "b.example", 8443),
-            (0, 0, "b.example", 443),
-            (10, 50, "a.example", 443),
-        ]);
+        assert_eq!(
+            keys,
+            vec![
+                (0, 5, "a.example", 443),
+                (0, 5, "b.example", 443),
+                (0, 5, "b.example", 8443),
+                (0, 0, "b.example", 443),
+                (10, 50, "a.example", 443),
+            ]
+        );
     }
 
     #[test]
@@ -1389,34 +1385,37 @@ mod tests {
             .into_iter()
             .filter(|ip| !rejected_ip(*ip))
             .collect();
-        assert_eq!(kept, vec![
-            "8.8.8.8".parse::<IpAddr>().unwrap(),
-            "1.1.1.1".parse().unwrap()
-        ]);
+        assert_eq!(
+            kept,
+            vec!["8.8.8.8".parse::<IpAddr>().unwrap(), "1.1.1.1".parse().unwrap()]
+        );
 
         let resolvectl = "Global: 9.9.9.9\nLink 2 (enp0s3): 8.8.8.8\nLink 3 (wt0): 1.0.0.1 100.64.0.53\n";
-        assert_eq!(nameservers_from_resolvectl(resolvectl, "wt0"), vec![
-            "9.9.9.9".parse::<IpAddr>().unwrap(),
-            "8.8.8.8".parse().unwrap()
-        ]);
+        assert_eq!(
+            nameservers_from_resolvectl(resolvectl, "wt0"),
+            vec!["9.9.9.9".parse::<IpAddr>().unwrap(), "8.8.8.8".parse().unwrap()]
+        );
 
         let scutil = "resolver #1\n  nameserver[0] : 8.8.8.8\n  if_index : 12 (en0)\nresolver #2\n  nameserver[0] : 1.1.1.1\n  if_index : 15 (utun3)\n";
-        assert_eq!(nameservers_from_scutil(scutil, "utun3"), vec![
-            "8.8.8.8".parse::<IpAddr>().unwrap()
-        ]);
+        assert_eq!(
+            nameservers_from_scutil(scutil, "utun3"),
+            vec!["8.8.8.8".parse::<IpAddr>().unwrap()]
+        );
 
         let netsh = "Configuration for interface \"Ethernet\"\n    DNS servers configured through DHCP:  8.8.8.8\nConfiguration for interface \"wt0\"\n    Statically Configured DNS Servers:    1.2.3.4\n";
-        assert_eq!(nameservers_from_netsh(netsh, "wt0"), vec![
-            "8.8.8.8".parse::<IpAddr>().unwrap()
-        ]);
+        assert_eq!(
+            nameservers_from_netsh(netsh, "wt0"),
+            vec!["8.8.8.8".parse::<IpAddr>().unwrap()]
+        );
     }
 
     #[test]
     fn profile_plan_creates_updates_or_blocks() {
         assert_eq!(plan_profile(&[], None, false), ProfilePlan::Create { active: true });
-        assert_eq!(plan_profile(&[], Some("local"), false), ProfilePlan::Create {
-            active: false
-        });
+        assert_eq!(
+            plan_profile(&[], Some("local"), false),
+            ProfilePlan::Create { active: false }
+        );
         assert_eq!(plan_profile(&[], Some("local"), true), ProfilePlan::UidTaken);
         assert_eq!(
             plan_profile(&[("remote-1".into(), "remote-1.yaml".into())], Some("remote-1"), false),
@@ -1445,7 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn normalize_strips_providers_and_replaces_geo_rules() {
+    fn normalize_keeps_subscription_rules_and_excludes_mesh() {
         let raw = br#"
 proxies:
   - name: exit
@@ -1469,29 +1468,91 @@ rule-providers:
     url: https://example.invalid/rules
 sub-rules:
   extra: []
+tun:
+  enable: true
+  auto-route: true
+  route-exclude-address:
+    - 1.2.3.4/32
+    - 100.64.0.0/10
 rules:
   - GEOIP,CN,DIRECT
+  - GEOSITE,cn,DIRECT
   - RULE-SET,geos,DIRECT
   - MATCH,Proxy
 "#;
         let yaml = normalize_subscription(raw).unwrap();
         let doc: Value = serde_yaml_ng::from_str(&yaml).unwrap();
         let map = doc.as_mapping().unwrap();
-        assert!(map.get(Value::from("proxy-providers")).is_none());
-        assert!(map.get(Value::from("rule-providers")).is_none());
-        assert!(map.get(Value::from("sub-rules")).is_none());
-        let rules = map.get(Value::from("rules")).unwrap().as_sequence().unwrap();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].as_str(), Some("MATCH,Proxy"));
+        assert!(
+            map.get(Value::from("proxy-providers"))
+                .and_then(Value::as_mapping)
+                .is_some()
+        );
+        assert!(
+            map.get(Value::from("rule-providers"))
+                .and_then(Value::as_mapping)
+                .is_some()
+        );
+        assert!(map.get(Value::from("sub-rules")).and_then(Value::as_mapping).is_some());
+        let rules: Vec<_> = map
+            .get(Value::from("rules"))
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            rules,
+            vec![
+                "GEOIP,CN,DIRECT",
+                "GEOSITE,cn,DIRECT",
+                "RULE-SET,geos,DIRECT",
+                "MATCH,Proxy"
+            ]
+        );
         let groups = map.get(Value::from("proxy-groups")).unwrap().as_sequence().unwrap();
-        assert!(groups[0].as_mapping().unwrap().get(Value::from("use")).is_none());
+        let used = groups[0]
+            .as_mapping()
+            .unwrap()
+            .get(Value::from("use"))
+            .unwrap()
+            .as_sequence()
+            .unwrap();
+        assert_eq!(used[0].as_str(), Some("remote-set"));
         let tun = map.get(Value::from("tun")).unwrap().as_mapping().unwrap();
-        assert_eq!(tun.get(Value::from("enable")).and_then(Value::as_bool), Some(false));
-        assert_eq!(tun.get(Value::from("auto-route")).and_then(Value::as_bool), Some(false));
+        assert_eq!(tun.get(Value::from("enable")).and_then(Value::as_bool), Some(true));
+        assert_eq!(tun.get(Value::from("auto-route")).and_then(Value::as_bool), Some(true));
+        let excluded: Vec<_> = tun
+            .get(Value::from("route-exclude-address"))
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(excluded, vec!["1.2.3.4/32", "100.64.0.0/10", "fc00::/7"]);
         assert_eq!(
             map.get(Value::from("geo-auto-update")).and_then(Value::as_bool),
             Some(false)
         );
+
+        let empty_rules = br#"
+proxies:
+  - {name: exit, type: ss, server: 1.1.1.1, port: 1}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [exit]}
+rules: []
+"#;
+        let empty = normalize_subscription(empty_rules).unwrap();
+        let empty_doc: Value = serde_yaml_ng::from_str(&empty).unwrap();
+        let matched = empty_doc
+            .as_mapping()
+            .unwrap()
+            .get(Value::from("rules"))
+            .unwrap()
+            .as_sequence()
+            .unwrap();
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].as_str(), Some("MATCH,Proxy"));
     }
 
     #[test]
@@ -1501,6 +1562,24 @@ rules:
         let yaml = normalize_subscription(encoded.as_bytes()).unwrap();
         assert!(yaml.contains("Pixiu"));
         assert!(yaml.contains("MATCH,Pixiu"));
+        let doc: Value = serde_yaml_ng::from_str(&yaml).unwrap();
+        let tun = doc
+            .as_mapping()
+            .unwrap()
+            .get(Value::from("tun"))
+            .unwrap()
+            .as_mapping()
+            .unwrap();
+        assert!(tun.get(Value::from("enable")).is_none());
+        assert!(tun.get(Value::from("auto-route")).is_none());
+        let excluded: Vec<_> = tun
+            .get(Value::from("route-exclude-address"))
+            .and_then(Value::as_sequence)
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(excluded, vec!["100.64.0.0/10", "fc00::/7"]);
         let empty = normalize_subscription(b"proxies: []\nproxy-groups: []\n").unwrap();
         assert!(empty.contains("Pixiu"));
         assert!(normalize_subscription(b"just text").is_err());
