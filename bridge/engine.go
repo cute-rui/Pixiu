@@ -192,7 +192,7 @@ func (e *Engine) Select(name string) error {
 	if err := e.packets.start(); err != nil {
 		return err
 	}
-	installDialHook(nil, protect)
+	installDialHook(nil, protect, physicalInterface())
 	e.mu.Lock()
 	e.selected = name
 	e.notice = ""

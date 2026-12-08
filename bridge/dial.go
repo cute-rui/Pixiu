@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -20,36 +21,76 @@ func parseAddr(s string) (netip.Addr, error) {
 	return netip.ParseAddr(s)
 }
 
-// installDialHook is the Clash Meta for Android socket policy, with one
-// exception: a dial to the NetBird overlay is not protected, so it enters the
-// tunnel. Every other Mihomo socket is protected. Leaving a public proxy or
-// DIRECT dial inside the full-tunnel route loops it back into Mihomo and the
-// phone loses the network.
-func installDialHook(extra []netip.Prefix, protect ProtectFunc) {
+var (
+	physicalMu   sync.Mutex
+	physicalName string
+)
+
+// SetPhysicalInterface records the egress interface for dials that must leave
+// the tunnel on a platform with no protect hook. An empty name clears it.
+func SetPhysicalInterface(name string) {
+	name = strings.TrimSpace(name)
+	physicalMu.Lock()
+	physicalName = name
+	physicalMu.Unlock()
+}
+
+func physicalInterface() string {
+	physicalMu.Lock()
+	defer physicalMu.Unlock()
+	return physicalName
+}
+
+// installDialHook keeps a public or DIRECT dial from looping into the full
+// tunnel. A nil protect and an empty interface leave DefaultSocketHook nil.
+// A hook that does nothing would make Mihomo skip its own interface binding.
+// Stay destinations are left alone so they enter NetBird. Every other socket
+// is protected, or bound to iface where the platform has no protect hook.
+func installDialHook(extra []netip.Prefix, protect ProtectFunc, iface string) {
+	if protect == nil && iface == "" {
+		dialer.DefaultSocketHook = nil
+		return
+	}
 	dialer.DefaultSocketHook = func(network, address string, c syscall.RawConn) error {
-		return controlSocket(network, address, c, extra, protect)
+		return controlSocket(network, address, c, extra, protect, iface)
 	}
 }
 
-func controlSocket(network, address string, c syscall.RawConn, extra []netip.Prefix, protect ProtectFunc) error {
+func controlSocket(network, address string, c syscall.RawConn, extra []netip.Prefix, protect ProtectFunc, iface string) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		host = address
 	}
-	if ip, err := netip.ParseAddr(host); err == nil && AllowDial(ip, extra) {
+	if ip, err := netip.ParseAddr(host); err == nil && leaveUnbound(ip, extra) {
 		return nil
 	}
-	if protect == nil || c == nil {
+	if iface == "" && (protect == nil || c == nil) {
 		return nil
 	}
-	var fd int
-	if err := c.Control(func(s uintptr) { fd = int(s) }); err != nil {
+	if c == nil {
+		return nil
+	}
+	var opErr error
+	if err := c.Control(func(fd uintptr) {
+		if iface != "" {
+			opErr = bindFD(network, iface, int(fd))
+		}
+		if opErr != nil || protect == nil {
+			return
+		}
+		if !protect(int(fd)) {
+			opErr = errors.New("failed to exclude dial from the tunnel")
+		}
+	}); err != nil {
 		return err
 	}
-	if !protect(fd) {
-		return errors.New("failed to exclude dial from the tunnel")
-	}
-	return nil
+	return opErr
+}
+
+func leaveUnbound(ip netip.Addr, extra []netip.Prefix) bool {
+	ip = ip.Unmap()
+	// Binding loopback to a NIC drops the dial. It is not a tunnel path.
+	return ip.IsLoopback() || Stay(ip, extra)
 }
 
 func clearDialHook() {

@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"github.com/netbirdio/netbird/client/pixiu"
+	"github.com/pixiu/mihomo-bridge"
 )
 
 // PixiuUpdateSubscription fetches the single Mihomo subscription and returns
@@ -15,7 +16,9 @@ func (c *Client) PixiuUpdateSubscription(url string) (string, error) {
 }
 
 // PixiuSelectNode switches the Mihomo exit to name.
-func (c *Client) PixiuSelectNode(name string) error {
+// iface is the physical interface from the packet tunnel's current path.
+func (c *Client) PixiuSelectNode(name string, iface string) error {
+	bridge.SetPhysicalInterface(iface)
 	return pixiu.SelectNode(name)
 }
 

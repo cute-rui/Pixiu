@@ -1204,10 +1204,22 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    /// The physical interface on the path this tunnel already monitors.
+    /// utun stays out because the monitor prohibits `.other`.
+    private func pixiuPhysicalInterface() -> String {
+        monitorQueue.sync {
+            guard let path = pathMonitor?.currentPath else { return "" }
+            let match = path.availableInterfaces.first {
+                [.wifi, .cellular, .wiredEthernet].contains($0.type) && path.usesInterfaceType($0.type)
+            }
+            return match?.name ?? ""
+        }
+    }
+
     private func pixiuSelect(_ name: String) {
         guard let adapter = adapter else { return }
         do {
-            try adapter.client.pixiuSelectNode(name)
+            try adapter.client.pixiuSelectNode(name, iface: pixiuPhysicalInterface())
             tunnelManager.setPixiuDefaultRoute(true)
         } catch {
             AppLogger.shared.log("Pixiu select failed: \(error.localizedDescription)")

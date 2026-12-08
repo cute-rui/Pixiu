@@ -211,12 +211,47 @@ proxies:
 	}
 }
 
+func TestDialHookNilWithoutProtectOrInterface(t *testing.T) {
+	installDialHook(nil, nil, "")
+	t.Cleanup(clearDialHook)
+	if dialer.DefaultSocketHook != nil {
+		t.Fatal("nil protect and empty interface installed a socket hook")
+	}
+}
+
+func TestDialHookNamedInterfaceDoesNotProtectStay(t *testing.T) {
+	var protected int
+	extra := []netip.Prefix{
+		netip.MustParsePrefix("8.0.0.0/9"),
+		netip.MustParsePrefix("0.0.0.0/0"),
+	}
+	installDialHook(extra, func(int) bool {
+		protected++
+		return true
+	}, "pixiu-no-iface")
+	t.Cleanup(clearDialHook)
+	if dialer.DefaultSocketHook == nil {
+		t.Fatal("named interface left the socket hook unset")
+	}
+	conn := &recordConn{fd: 99}
+	if err := dialer.DefaultSocketHook("tcp", "100.64.0.0:443", conn); err != nil || protected != 0 || conn.called {
+		t.Fatalf("100.64.0.0 was protected: err=%v protected=%d called=%v", err, protected, conn.called)
+	}
+	if err := dialer.DefaultSocketHook("tcp", "8.8.8.8:53", conn); err != nil || protected != 0 || conn.called {
+		t.Fatalf("non-default network was protected: err=%v protected=%d called=%v", err, protected, conn.called)
+	}
+	public := &recordConn{fd: 99}
+	if err := dialer.DefaultSocketHook("tcp", "1.1.1.1:443", public); err == nil || protected != 0 {
+		t.Fatalf("public dial stayed in the tunnel: err=%v protected=%d", err, protected)
+	}
+}
+
 func TestDirectDialIsProtected(t *testing.T) {
 	var protected bool
 	installDialHook(nil, func(fd int) bool {
 		protected = true
 		return true
-	})
+	}, "")
 	t.Cleanup(clearDialHook)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -246,7 +281,7 @@ func TestPublicDialIsProtected(t *testing.T) {
 	err := controlSocket("tcp", "203.0.113.1:443", conn, nil, func(fd int) bool {
 		got = fd
 		return true
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +295,7 @@ func TestOverlayDialIsNotProtected(t *testing.T) {
 	err := controlSocket("tcp", "100.64.0.8:443", conn, nil, func(int) bool {
 		t.Fatal("overlay dial was protected")
 		return true
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +306,7 @@ func TestOverlayDialIsNotProtected(t *testing.T) {
 	if err := controlSocket("tcp", "[fd12::1]:443", conn6, nil, func(int) bool {
 		t.Fatal("ULA dial was protected")
 		return true
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if conn6.called {
