@@ -29,6 +29,7 @@ rules:
 	if _, err := e.ApplySubscription(body, ""); err != nil {
 		t.Fatal(err)
 	}
+	e.SetProtectFunc(func(int) bool { return true })
 	e.SetUnderlay("nb0", []string{"8.8.8.8:51820", "100.64.0.9:1"})
 	if err := e.Select("b"); err != nil {
 		t.Fatal(err)
@@ -90,11 +91,140 @@ proxies:
 	if _, err := e.ApplySubscription(body, ""); err != nil {
 		t.Fatal(err)
 	}
+	e.SetProtectFunc(func(int) bool { return true })
 	if err := e.Select("pub"); err != nil {
 		t.Fatal(err)
 	}
 	if e.SelectedNode() != "pub" {
 		t.Fatalf("selected = %s", e.SelectedNode())
+	}
+}
+
+func TestSelectSwitchDoesNotCloseSniffer(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	e.SetProtectFunc(func(int) bool { return true })
+	body := []byte(`
+proxies:
+  - {name: a, type: ss, server: 100.64.0.2, port: 1, cipher: aes-128-gcm, password: secret}
+  - {name: b, type: ss, server: 100.64.0.3, port: 1, cipher: aes-128-gcm, password: secret}
+proxy-groups:
+  - {name: Exit, type: select, proxies: [a, b]}
+rules:
+  - MATCH,Exit
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "pixiu-select-switch-marker"
+	mlog.Infoln(marker)
+	waitForLog(t, marker)
+	e.SetUnderlay("nb0", []string{"9.9.9.9:51820"})
+	if err := e.Select("b"); err != nil {
+		t.Fatal(err)
+	}
+	if e.SelectedNode() != "b" {
+		t.Fatalf("selected = %s", e.SelectedNode())
+	}
+	proxy, ok := tunnel.Proxies()["Exit"]
+	if !ok {
+		t.Fatal("Exit group was not loaded")
+	}
+	now, ok := proxy.Adapter().(interface{ Now() string })
+	if !ok || now.Now() != "b" {
+		t.Fatalf("group now = %v ok=%v", proxy.Adapter(), ok)
+	}
+	const done = "pixiu-select-switch-done"
+	mlog.Infoln(done)
+	logs := waitForLog(t, done)
+	start := strings.Index(logs, marker)
+	end := strings.Index(logs, done)
+	if start < 0 || end < start {
+		t.Fatalf("log window = %q", logs)
+	}
+	if strings.Contains(logs[start:end], "Sniffer is closed") {
+		t.Fatalf("select closed the sniffer:\n%s", logs[start:end])
+	}
+}
+
+func TestSelectRefusesWhenEgressMissing(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	SetPhysicalInterface("")
+	t.Cleanup(func() { SetPhysicalInterface("") })
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	body := []byte(`
+proxies:
+  - {name: a, type: ss, server: 1.1.1.1, port: 1, cipher: aes-128-gcm, password: secret}
+proxy-groups:
+  - {name: Exit, type: select, proxies: [a]}
+rules:
+  - MATCH,Exit
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Select("a"); err == nil {
+		t.Fatal("select without egress succeeded")
+	}
+	if got := e.SelectedNode(); got != "" {
+		t.Fatalf("selected = %q", got)
+	}
+}
+
+func TestSelectUsesPhysicalInterface(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	SetPhysicalInterface("en0")
+	t.Cleanup(func() { SetPhysicalInterface("") })
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	body := []byte(`
+proxies:
+  - {name: a, type: ss, server: 1.1.1.1, port: 1, cipher: aes-128-gcm, password: secret}
+  - {name: b, type: ss, server: 1.0.0.1, port: 1, cipher: aes-128-gcm, password: secret}
+proxy-groups:
+  - {name: Exit, type: select, proxies: [a, b]}
+rules:
+  - MATCH,Exit
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Select("b"); err != nil {
+		t.Fatal(err)
+	}
+	if e.SelectedNode() != "b" {
+		t.Fatalf("selected = %s", e.SelectedNode())
+	}
+	proxy, ok := tunnel.Proxies()["Exit"]
+	if !ok {
+		t.Fatal("Exit group was not loaded")
+	}
+	now, ok := proxy.Adapter().(interface{ Now() string })
+	if !ok || now.Now() != "b" {
+		t.Fatalf("group now = %v ok=%v", proxy.Adapter(), ok)
+	}
+}
+
+func waitForLog(t *testing.T, needle string) string {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		logs := Logs()
+		if strings.Contains(logs, needle) {
+			return logs
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log buffer missing %q: %q", needle, Logs())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
