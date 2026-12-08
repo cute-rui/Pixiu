@@ -80,8 +80,13 @@ tun:
 	if !strings.Contains(excluded, "8.8.8.8/32") || !strings.Contains(excluded, "2001:db8::1/128") {
 		t.Fatalf("tun excludes: %s", excluded)
 	}
-	if strings.Contains(excluded, "100.64") || strings.Contains(excluded, "fd12") {
-		t.Fatalf("tun excluded overlay: %s", excluded)
+	if strings.Contains(excluded, "100.64.1.1") || strings.Contains(excluded, "fd12") {
+		t.Fatalf("tun excluded overlay endpoint: %s", excluded)
+	}
+	for _, want := range []string{"100.64.0.0/10", "fc00::/7"} {
+		if !strings.Contains(excluded, want) {
+			t.Fatalf("missing %s in tun excludes:\n%s", want, excluded)
+		}
 	}
 
 	proxies := doc["proxies"].([]any)
@@ -96,6 +101,29 @@ tun:
 	named := proxies[2].(map[string]any)
 	if _, ok := named["interface-name"]; ok {
 		t.Fatalf("hostname proxy got interface-name: %v", named["interface-name"])
+	}
+}
+
+func TestMergeRuntimeExcludesOverlayFromTun(t *testing.T) {
+	in := []byte("tun:\n  enable: true\n")
+	out, err := MergeRuntime(in, NetBirdInfo{Endpoints: []string{"8.8.8.8:51820"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	tun := doc["tun"].(map[string]any)
+	excluded := strings.Join(stringList(t, tun["route-exclude-address"]), "\n")
+	for _, want := range []string{"8.8.8.8/32", "100.64.0.0/10", "fc00::/7"} {
+		if !strings.Contains(excluded, want) {
+			t.Fatalf("missing %s in tun excludes:\n%s", want, excluded)
+		}
+	}
+	rules := strings.Join(stringList(t, doc["rules"]), "\n")
+	if strings.Contains(rules, "100.64.0.0/10") || strings.Contains(rules, "fc00::/7") {
+		t.Fatalf("overlay prefix is a DIRECT rule:\n%s", rules)
 	}
 }
 

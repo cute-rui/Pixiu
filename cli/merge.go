@@ -16,9 +16,9 @@ type NetBirdInfo struct {
 }
 
 // MergeRuntime inserts DIRECT no-resolve rules for peer public ICE and relay
-// addresses above MATCH, excludes those addresses from the tun, and pins
-// overlay proxy servers to the NetBird interface. Overlay prefixes themselves
-// are not excluded.
+// addresses above MATCH, excludes those addresses and the overlay prefixes
+// from the tun, and pins overlay proxy servers to the NetBird interface.
+// Overlay prefixes are not DIRECT rules.
 func MergeRuntime(cfg []byte, info NetBirdInfo) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(cfg, &doc); err != nil {
@@ -141,11 +141,11 @@ func insertDirectRules(root *yaml.Node, addrs []netip.Addr) {
 }
 
 func excludeTun(root *yaml.Node, addrs []netip.Addr) {
-	if len(addrs) == 0 {
-		return
-	}
 	tun := mappingGet(root, "tun")
 	if tun == nil || tun.Kind != yaml.MappingNode {
+		if len(addrs) == 0 {
+			return
+		}
 		tun = &yaml.Node{Kind: yaml.MappingNode}
 		mappingSet(root, "tun", tun)
 	}
@@ -154,8 +154,12 @@ func excludeTun(root *yaml.Node, addrs []netip.Addr) {
 		excludes = &yaml.Node{Kind: yaml.SequenceNode}
 		mappingSet(tun, "route-exclude-address", excludes)
 	}
+	items := make([]string, 0, len(addrs)+2)
 	for _, addr := range addrs {
-		item := cidr(addr)
+		items = append(items, cidr(addr))
+	}
+	items = append(items, "100.64.0.0/10", "fc00::/7")
+	for _, item := range items {
 		if sequenceHas(excludes, item) {
 			continue
 		}
