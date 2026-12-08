@@ -213,6 +213,50 @@ rules:
 	}
 }
 
+func TestRepeatApplyDoesNotReload(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	e.SetProtectFunc(func(int) bool { return true })
+	body := []byte(`
+proxies:
+  - {name: a, type: ss, server: 1.1.1.1, port: 1, cipher: aes-128-gcm, password: secret}
+proxy-groups:
+  - {name: Exit, type: select, proxies: [a]}
+rules:
+  - MATCH,Exit
+`)
+	if _, err := e.ApplySubscription(body, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Select("a"); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "pixiu-repeat-apply-marker"
+	mlog.Infoln(marker)
+	waitForLog(t, marker)
+	if _, err := e.ApplySubscription(body, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if e.SelectedNode() != "a" {
+		t.Fatalf("selected = %s", e.SelectedNode())
+	}
+	const done = "pixiu-repeat-apply-done"
+	mlog.Infoln(done)
+	logs := waitForLog(t, done)
+	start := strings.Index(logs, marker)
+	end := strings.Index(logs, done)
+	if start < 0 || end < start {
+		t.Fatalf("log window = %q", logs)
+	}
+	window := logs[start:end]
+	if strings.Contains(window, "Start initial configuration") || strings.Contains(window, "Sniffer is closed") {
+		t.Fatalf("repeat apply reloaded mihomo:\n%s", window)
+	}
+}
+
 func waitForLog(t *testing.T, needle string) string {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
