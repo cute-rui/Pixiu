@@ -13,6 +13,9 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.util.Log;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 import androidx.annotation.Nullable;
 
 import io.netbird.client.tool.networks.ConcreteNetworkAvailabilityListener;
@@ -80,6 +83,7 @@ public class VPNService extends android.net.VpnService {
                 queueTUNRenewal(true);
             }
         });
+        IFace.setMihomoRouteRefreshBlocking(this::rebuildTunAndWait);
 
         notifier = new NetworkChangeNotifier(this);
         notifier.addRouteChangeListener(listener);
@@ -653,6 +657,26 @@ public class VPNService extends android.net.VpnService {
         Log.d(LOGTAG, String.format("is TUN renewal queued? %b (forced: %b)", isQueued, force));
     }
 
+    private void rebuildTunAndWait() {
+        Handler handler = tunCreator.getHandler();
+        if (handler == null) {
+            return;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        handler.post(() -> {
+            try {
+                recreateTUN(true);
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void recreateTUN(boolean force) {
         if (!engineRunner.isRunning()) return;
         if (currentTUNParameters == null) return;
@@ -685,6 +709,9 @@ public class VPNService extends android.net.VpnService {
             if (fd != -1) {
                 this.protect(fd);
                 this.engineRunner.renewTUN(fd);
+                if (IFace.mihomoDefaultRoute) {
+                    this.engineRunner.pixiuRestack();
+                }
             }
         } catch (Exception e) {
             Log.e(LOGTAG, "failed to recreate tunnel after settings changed", e);

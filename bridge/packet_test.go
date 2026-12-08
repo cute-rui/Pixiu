@@ -2,10 +2,16 @@ package bridge
 
 import (
 	"encoding/binary"
+	"os"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestMain(m *testing.M) {
+	os.Setenv("PIXIU_CMFA_TEST_PREFIX", "1")
+	os.Exit(m.Run())
+}
 
 type capture struct {
 	mu      sync.Mutex

@@ -539,9 +539,19 @@ class EngineRunner {
     public void pixiuSelectNode(String name) throws Exception {
         publishStayRoutes();
         publishOverlayDNS(IFace.netbirdResolver, null);
-        goClient.pixiuSelectNode(name);
+        // The system stack binds 172.19.0.1. That address has to exist first.
         IFace.setMihomoDefaultRoute(true);
+        IFace.awaitMihomoRouteRefresh();
+        goClient.pixiuSelectNode(name);
         publishPixiuExcludes();
+    }
+
+    public void pixiuRestack() {
+        try {
+            goClient.pixiuRestack();
+        } catch (Exception e) {
+            Log.w(LOGTAG, "mihomo restack", e);
+        }
     }
 
     public void pixiuClearNode() {

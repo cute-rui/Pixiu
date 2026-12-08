@@ -102,6 +102,13 @@ func UpdateSubscription(ctx context.Context, rawURL string) (string, error) {
 
 // SelectNode enables one subscription node. Native default routes are not
 // selected here; the platform installs them only after this returns nil.
+// Restack reopens the Mihomo system stack after the platform rebuilds its tun.
+func Restack() error {
+	mu.Lock()
+	defer mu.Unlock()
+	return controller.engine.Restack()
+}
+
 func SelectNode(name string) error {
 	mu.Lock()
 	defer mu.Unlock()

@@ -258,6 +258,19 @@ func (e *Engine) Select(name string) error {
 	return nil
 }
 
+// Restack reopens the system stack after the VPN tun is rebuilt.
+// Rebuilding the tun drops the listener on 172.19.0.1, which the stack needs.
+func (e *Engine) Restack() error {
+	e.mu.Lock()
+	name := e.selected
+	e.mu.Unlock()
+	if name == "" {
+		return nil
+	}
+	e.packets.stop()
+	return e.packets.start()
+}
+
 // SelectedNode is empty until a node is chosen.
 func (e *Engine) SelectedNode() string {
 	e.mu.Lock()

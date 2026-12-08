@@ -37,6 +37,11 @@ func (c *Client) PixiuClearNode() {
 	pixiu.ClearNode()
 }
 
+// PixiuRestack reopens the Mihomo system stack after iOS applies new tunnel settings.
+func (c *Client) PixiuRestack() error {
+	return pixiu.Restack()
+}
+
 // PixiuSupportLog is the Clash core log and the recent NetBird log.
 func (c *Client) PixiuSupportLog() string {
 	return pixiu.SupportLog()

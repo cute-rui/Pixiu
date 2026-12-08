@@ -5,33 +5,40 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"os"
 	"sync"
-	"time"
 
-	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/sing"
+	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/tunnel"
-	mips "github.com/metacubex/mipstack"
-	"github.com/metacubex/sing/common/buf"
-	M "github.com/metacubex/sing/common/metadata"
-	N "github.com/metacubex/sing/common/network"
+	"github.com/metacubex/sing-tun"
 )
 
-// packetStack turns diverted IP packets into Mihomo connections so the
-// profile rules, not a second VPN, choose the outbound.
+// Addresses Clash Meta for Android gives its VpnService tun.
+// 172.19.0.1/30 is the gateway. 172.19.0.2 is the next address, used as the DNS portal.
+// The system stack rewrites a flow onto that pair and writes it back to the tun,
+// so the host TCP stack delivers it to the local forwarder.
+const (
+	cmfaGateway4 = "172.19.0.1/30"
+	cmfaMTU      = 9000
+)
+
+// packetStack is the Mihomo Android system stack, fed with packets NetBird
+// diverted out of its own tun. Mihomo does not own that tun fd.
 type packetStack struct {
-	mu     sync.Mutex
-	stack  *mips.Stack
-	ret    io.Writer
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu    sync.Mutex
+	pipe  *tunPipe
+	stack tun.Stack
 }
 
 func (p *packetStack) setReturn(w io.Writer) {
 	p.mu.Lock()
-	p.ret = w
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	if p.pipe == nil {
+		p.pipe = newTunPipe()
+	}
+	p.pipe.setOut(w)
 }
 
 func (p *packetStack) start() error {
@@ -40,187 +47,186 @@ func (p *packetStack) start() error {
 	if p.stack != nil {
 		return nil
 	}
-	st, err := mips.New(mips.Config{
-		Promiscuous: true,
-		MTU:         9000,
+	var out io.Writer
+	if p.pipe != nil {
+		out = p.pipe.writer()
+		p.pipe.Close()
+	}
+	p.pipe = newTunPipe()
+	p.pipe.setOut(out)
+	handler, err := newCMFAHandler()
+	if err != nil {
+		return err
+	}
+	gateway := cmfaGateway()
+	stack, err := tun.NewStack("system", tun.StackOptions{
+		Context: context.Background(),
+		Tun:     p.pipe,
+		TunOptions: tun.Options{
+			Name:         "Meta",
+			MTU:          cmfaMTU,
+			Inet4Address: []netip.Prefix{gateway},
+		},
+		UDPTimeout: sing.UDPTimeout,
+		Handler:    handler,
+		Logger:     discardLogger{},
 	})
 	if err != nil {
 		return err
 	}
-	// Android's VpnService TUN delivers packets with checksum offload, the
-	// same way Clash Meta's system/gVisor stack reads them. Validating those
-	// checksums drops every flow.
-	var offload mips.RXChecksumOffload
-	offload.SetIPv4Header(true).SetTCP(true).SetUDP(true).SetICMPv4(true).SetICMPv6(true)
-	st.SetRXChecksumOffload(offload)
-	ctx, cancel := context.WithCancel(context.Background())
-	handler, err := sing.NewListenerHandler(sing.ListenerConfig{
-		Tunnel: tunnel.Tunnel,
-		Type:   C.TUN,
-	})
-	if err != nil {
-		cancel()
-		_ = st.Close()
+	if err := stack.Start(); err != nil {
+		_ = stack.Close()
 		return err
 	}
-	if _, err := mips.NewTCPForwarder(st, mips.TCPForwarderOptions{}, func(req *mips.TCPForwarderRequest) {
-		forwardTCP(ctx, handler, req)
-	}); err != nil {
-		cancel()
-		_ = st.Close()
-		return err
-	}
-	if _, err := mips.NewUDPForwarder(st, mips.UDPForwarderOptions{}, func(req *mips.UDPForwarderRequest) {
-		forwardUDP(ctx, handler, req)
-	}); err != nil {
-		cancel()
-		_ = st.Close()
-		return err
-	}
-	if err := st.Start(); err != nil {
-		cancel()
-		_ = st.Close()
-		return err
-	}
-	done := make(chan struct{})
-	p.stack = st
-	p.cancel = cancel
-	p.done = done
-	go p.readLoop(st, done)
+	p.stack = stack
 	return nil
 }
 
 func (p *packetStack) stop() {
 	p.mu.Lock()
-	cancel := p.cancel
-	st := p.stack
-	done := p.done
-	p.cancel = nil
+	stack := p.stack
+	pipe := p.pipe
 	p.stack = nil
-	p.done = nil
+	p.pipe = nil
 	p.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if pipe != nil {
+		pipe.Close()
 	}
-	if st != nil {
-		_ = st.Close()
-	}
-	if done != nil {
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
+	if stack != nil {
+		_ = stack.Close()
 	}
 }
 
 func (p *packetStack) inject(packet []byte) error {
 	p.mu.Lock()
-	st := p.stack
+	pipe := p.pipe
+	running := p.stack != nil
 	p.mu.Unlock()
-	if st == nil {
+	if !running || pipe == nil {
 		return errStackDown
 	}
-	_, err := st.Write([][]byte{packet}, 0)
-	return err
+	return pipe.inject(packet)
 }
 
-func (p *packetStack) readLoop(st *mips.Stack, done chan struct{}) {
-	defer close(done)
-	batch := st.BatchSize()
-	if batch < 1 {
-		batch = 1
-	}
-	buffers := make([][]byte, batch)
-	sizes := make([]int, batch)
-	for i := range buffers {
-		buffers[i] = make([]byte, 65535)
-	}
-	for {
-		n, err := st.Read(buffers, sizes, 0)
-		p.mu.Lock()
-		w := p.ret
-		p.mu.Unlock()
-		for i := 0; i < n; i++ {
-			if w == nil || sizes[i] <= 0 {
-				continue
-			}
-			pkt := make([]byte, sizes[i])
-			copy(pkt, buffers[i][:sizes[i]])
-			_, _ = w.Write(pkt)
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
-func forwardTCP(ctx context.Context, handler *sing.ListenerHandler, req *mips.TCPForwarderRequest) {
-	flow := req.Flow()
-	conn, err := req.Accept(ctx)
-	if err != nil {
-		return
-	}
-	if flow.Destination.Port() == 53 {
-		go func() {
-			_ = resolver.RelayDnsConn(ctx, conn, resolver.DefaultDnsReadTimeout)
-		}()
-		return
-	}
-	meta := M.Metadata{
-		Source:      M.SocksaddrFromNetIP(flow.Source),
-		Destination: M.SocksaddrFromNetIP(flow.Destination),
-	}
-	go func() {
-		if err := handler.NewConnection(ctx, conn, meta); err != nil {
-			_ = conn.Close()
-		}
-	}()
-}
-
-func forwardUDP(ctx context.Context, handler *sing.ListenerHandler, req *mips.UDPForwarderRequest) {
-	flow := req.Flow()
-	payload := append([]byte(nil), req.Payload()...)
-	if flow.Destination.Port() == 53 {
-		responder, err := req.DetachForReplies()
-		if err != nil {
-			return
-		}
-		go replyDNS(ctx, responder, flow.Destination, payload)
-		return
-	}
-	responder, err := req.DetachForReplies()
-	if err != nil {
-		return
-	}
-	buffer := buf.NewSize(len(payload))
-	_, _ = buffer.Write(payload)
-	handler.NewPacket(ctx, flow.Source, buffer, M.Metadata{
-		Source:      M.SocksaddrFromNetIP(flow.Source),
-		Destination: M.SocksaddrFromNetIP(flow.Destination),
-	}, func(N.PacketConn) N.PacketWriter {
-		return udpBack{responder: responder}
+func newCMFAHandler() (*sing_tun.ListenerHandler, error) {
+	base, err := sing.NewListenerHandler(sing.ListenerConfig{
+		Tunnel: tunnel.Tunnel,
+		Type:   C.TUN,
 	})
-}
-
-func replyDNS(ctx context.Context, responder *mips.UDPForwarderResponder, dest netip.AddrPort, payload []byte) {
-	msg, err := resolver.RelayDnsPacket(ctx, payload, make([]byte, resolver.SafeDnsPacketSize))
-	if err != nil || len(msg) == 0 {
-		return
+	if err != nil {
+		return nil, err
 	}
-	_, _ = responder.ReplyFrom(msg, dest)
+	gateway := cmfaGateway()
+	return &sing_tun.ListenerHandler{
+		ListenerHandler: base,
+		DnsAddrPorts: []netip.AddrPort{
+			netip.AddrPortFrom(gateway.Addr().Next(), 53),
+		},
+		Inet4Address: []netip.Prefix{gateway},
+	}, nil
 }
 
-type udpBack struct {
-	responder *mips.UDPForwarderResponder
+// cmfaGateway is 172.19.0.1/30, matching Clash Meta for Android.
+// Tests set PIXIU_CMFA_TEST_PREFIX=1 so the stack can bind 127.0.0.1/30.
+func cmfaGateway() netip.Prefix {
+	if os.Getenv("PIXIU_CMFA_TEST_PREFIX") == "1" {
+		return netip.MustParsePrefix("127.0.0.1/30")
+	}
+	return netip.MustParsePrefix(cmfaGateway4)
 }
 
-func (w udpBack) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
-	defer buffer.Release()
-	if !destination.IsIP() {
+// tunPipe is the tun.Tun the system stack reads and writes.
+// inject delivers a packet NetBird diverted. Write sends a packet back to that tun.
+type tunPipe struct {
+	mu     sync.Mutex
+	out    io.Writer
+	in     chan []byte
+	closed bool
+}
+
+func newTunPipe() *tunPipe {
+	return &tunPipe{in: make(chan []byte, 256)}
+}
+
+func (t *tunPipe) setOut(w io.Writer) {
+	t.mu.Lock()
+	t.out = w
+	t.mu.Unlock()
+}
+
+func (t *tunPipe) writer() io.Writer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.out
+}
+
+func (t *tunPipe) inject(packet []byte) error {
+	cloned := append([]byte(nil), packet...)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
 		return errStackDown
 	}
-	_, err := w.responder.ReplyFrom(buffer.Bytes(), destination.AddrPort())
-	return err
+	select {
+	case t.in <- cloned:
+		return nil
+	default:
+		return errStackDown
+	}
 }
+
+func (t *tunPipe) Read(p []byte) (int, error) {
+	pkt, ok := <-t.in
+	if !ok {
+		return 0, io.EOF
+	}
+	need := tun.PacketOffset + len(pkt)
+	if len(p) < need {
+		return 0, io.ErrShortBuffer
+	}
+	copy(p[tun.PacketOffset:], pkt)
+	return need, nil
+}
+
+func (t *tunPipe) Write(p []byte) (int, error) {
+	pkt := p
+	if tun.PacketOffset > 0 && len(p) >= tun.PacketOffset {
+		pkt = p[tun.PacketOffset:]
+	}
+	cloned := append([]byte(nil), pkt...)
+	t.mu.Lock()
+	w := t.out
+	t.mu.Unlock()
+	if w == nil {
+		return len(p), nil
+	}
+	_, err := w.Write(cloned)
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (t *tunPipe) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil
+	}
+	t.closed = true
+	close(t.in)
+	return nil
+}
+
+// discardLogger keeps the system stack from requiring a logging backend in tests.
+type discardLogger struct{}
+
+func (discardLogger) Trace(...any) {}
+func (discardLogger) Debug(...any) {}
+func (discardLogger) Info(...any)  {}
+func (discardLogger) Warn(...any)  {}
+func (discardLogger) Error(...any) {}
+func (discardLogger) Fatal(...any) {}
+func (discardLogger) Panic(...any) {}
 
 var errStackDown = errors.New("mihomo stack is not running")

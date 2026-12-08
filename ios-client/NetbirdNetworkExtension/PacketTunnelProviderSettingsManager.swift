@@ -156,7 +156,12 @@ class PacketTunnelProviderSettingsManager {
         if let interfaceIP = interfaceIP {
             if let (ipAddress, subnetMask) = extractIPAddressAndSubnet(from: interfaceIP) {
                 let tunnelNetworkSettings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: ipAddress)
-                let ipv4Settings = NEIPv4Settings(addresses: [ipAddress], subnetMasks: [subnetMask])
+                var addresses = [ipAddress]
+                var masks = [subnetMask]
+                // Same pair Clash Meta for Android uses: gateway 172.19.0.1/30, DNS 172.19.0.2.
+                addresses.append("172.19.0.1")
+                masks.append("255.255.255.252")
+                let ipv4Settings = NEIPv4Settings(addresses: addresses, subnetMasks: masks)
                 
                 ipv4Settings.includedRoutes = [ NEIPv4Route(destinationAddress: ipAddress, subnetMask: subnetMask) ]
                 

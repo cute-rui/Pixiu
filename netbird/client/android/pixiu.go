@@ -69,6 +69,11 @@ func (c *Client) PixiuClearNode() {
 	pixiu.ClearNode()
 }
 
+// PixiuRestack reopens the Mihomo system stack after Android rebuilds the tun.
+func (c *Client) PixiuRestack() error {
+	return pixiu.Restack()
+}
+
 // PixiuExitNotice is why the last reload stopped the Mihomo exit, or empty.
 // The value is cleared by the call.
 func (c *Client) PixiuExitNotice() string {

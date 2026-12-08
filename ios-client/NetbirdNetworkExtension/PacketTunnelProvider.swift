@@ -1225,8 +1225,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             do {
                 try adapter.client.pixiuSetRoutes(self.tunnelManager.pixiuStayRoutes())
                 try adapter.client.pixiuSetOverlayDNS(self.tunnelManager.pixiuOverlayResolver(), suffixes: self.tunnelManager.pixiuOverlaySuffixes())
-                try adapter.client.pixiuSelectNode(name, iface: self.pixiuPhysicalInterface())
                 self.tunnelManager.setPixiuDefaultRoute(true)
+                try adapter.client.pixiuSelectNode(name, iface: self.pixiuPhysicalInterface())
             } catch {
                 AppLogger.shared.log("Pixiu select failed: \(error.localizedDescription)")
             }
@@ -1328,6 +1328,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             AppLogger.shared.log("Routes set successfully.")
+            try? self?.adapter?.client.pixiuRestack()
             self?.monitorQueue.async {
                 self?.scheduleSettingsLog(tunnelNetworkSettings)
             }

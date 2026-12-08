@@ -47,6 +47,9 @@ class IFace implements TunAdapter {
     /** Renews the TUN after the exclude list changes while Mihomo owns the default route. */
     static volatile Runnable mihomoRouteRefresh;
 
+    /** Rebuilds the TUN on the caller and returns after the new fd is installed. */
+    static volatile Runnable mihomoRouteRefreshBlocking;
+
     static void setMihomoDefaultRoute(boolean enabled) {
         mihomoDefaultRoute = enabled;
     }
@@ -60,6 +63,17 @@ class IFace implements TunAdapter {
 
     static void setMihomoRouteRefresh(Runnable refresh) {
         mihomoRouteRefresh = refresh;
+    }
+
+    static void setMihomoRouteRefreshBlocking(Runnable refresh) {
+        mihomoRouteRefreshBlocking = refresh;
+    }
+
+    static void awaitMihomoRouteRefresh() {
+        Runnable refresh = mihomoRouteRefreshBlocking;
+        if (refresh != null) {
+            refresh.run();
+        }
     }
 
     static void setMihomoExcludedRoutes(String text) {
@@ -118,6 +132,10 @@ class IFace implements TunAdapter {
     private int createTun(String ip, int prefixLength, InetNetwork addrV6, int mtu, String dns, String[] searchDomains, LinkedList<Route> routes) throws Exception {
         VpnService.Builder builder = vpnService.getBuilder();
         builder.addAddress(ip, prefixLength);
+        // Clash Meta for Android listens on 172.19.0.1/30 and hijacks DNS at
+        // 172.19.0.2. NetBird's address stays first so it remains the source.
+        builder.addAddress("172.19.0.1", 30);
+        builder.addAddress("fdfe:dcba:9876::1", 126);
         if (addrV6 != null) {
             builder.addAddress(addrV6.getAddress().getHostAddress(), addrV6.getMask());
             Log.d(LOGTAG, "add IPv6 address: " + addrV6.getAddress().getHostAddress() + "/" + addrV6.getMask());
