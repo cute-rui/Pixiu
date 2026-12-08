@@ -110,3 +110,91 @@ func TestReadDiverts(t *testing.T) {
 		t.Fatalf("diverted dest = %s ok=%v", div, ok)
 	}
 }
+
+// orderFilter records outbound packets and optionally drops one destination.
+type orderFilter struct {
+	seen []netip.Addr
+	drop netip.Addr
+}
+
+func (f *orderFilter) FilterOutbound(packet []byte, _ int) bool {
+	dst, ok := PacketDestination(packet)
+	if !ok {
+		return false
+	}
+	f.seen = append(f.seen, dst)
+	return dst == f.drop
+}
+
+func (f *orderFilter) FilterInbound([]byte, int) bool { return true }
+
+func (f *orderFilter) SetUDPPacketHook(netip.Addr, uint16, func([]byte) bool) {}
+
+func (f *orderFilter) SetTCPPacketHook(netip.Addr, uint16, func([]byte) bool) {}
+
+func TestReadDivertsAfterFilter(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tun := mocks.NewMockDevice(ctrl)
+
+	overlayPkt := ipv4([4]byte{100, 64, 0, 8})
+	publicPkt := ipv4([4]byte{1, 1, 1, 1})
+	offset := 16
+
+	tun.EXPECT().Read(gomock.Any(), gomock.Any(), offset).DoAndReturn(
+		func(bufs [][]byte, sizes []int, offset int) (int, error) {
+			bufs[0] = append(make([]byte, offset), overlayPkt...)
+			sizes[0] = len(overlayPkt)
+			bufs[1] = append(make([]byte, offset), publicPkt...)
+			sizes[1] = len(publicPkt)
+			return 2, nil
+		},
+	)
+
+	sink := &recordSink{}
+	filter := &orderFilter{drop: netip.MustParseAddr("1.1.1.1")}
+	wrapped := newDeviceFilter(tun)
+	wrapped.SetFilter(filter)
+	wrapped.SetDivert(sink, nil)
+
+	bufs := [][]byte{{}, {}}
+	sizes := []int{0, 0}
+	n, err := wrapped.Read(bufs, sizes, offset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("wireguard packet count = %d, want 1", n)
+	}
+	if len(sink.packets) != 0 {
+		t.Fatalf("dropped packet was diverted: %d", len(sink.packets))
+	}
+	if len(filter.seen) != 2 {
+		t.Fatalf("filter saw %d packets, want both before divert", len(filter.seen))
+	}
+}
+
+func TestInjectSkipsInboundFilter(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tun := mocks.NewMockDevice(ctrl)
+
+	reply := ipv4([4]byte{100, 64, 0, 2})
+	var wrote []byte
+	tun.EXPECT().Write(gomock.Any(), 0).DoAndReturn(
+		func(bufs [][]byte, _ int) (int, error) {
+			if len(bufs) != 1 {
+				t.Fatalf("wrote %d buffers", len(bufs))
+			}
+			wrote = append([]byte(nil), bufs[0]...)
+			return 1, nil
+		},
+	)
+
+	wrapped := newDeviceFilter(tun)
+	wrapped.SetFilter(&orderFilter{})
+	if err := wrapped.Inject(reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(wrote) != len(reply) {
+		t.Fatalf("injected %d bytes, want %d", len(wrote), len(reply))
+	}
+}

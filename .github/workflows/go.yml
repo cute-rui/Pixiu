@@ -34,7 +34,7 @@ jobs:
         working-directory: netbird
         env:
           GOPROXY: https://proxy.golang.org,direct
-        run: go test -count=1 -run 'Overlay|PacketDestination|ReadDiverts' ./client/iface/device/
+        run: go test -count=1 -run 'Overlay|PacketDestination|ReadDiverts|InjectSkips' ./client/iface/device/
       - name: cli
         working-directory: cli
         env:

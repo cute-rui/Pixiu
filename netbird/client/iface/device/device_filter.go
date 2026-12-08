@@ -87,10 +87,9 @@ func (d *FilteredDevice) Read(bufs [][]byte, sizes []int, offset int) (n int, er
 	divert := d.divert
 	d.mutex.RUnlock()
 
-	if divert != nil {
-		n = divertOutbound(bufs, sizes, n, offset, divert)
-	}
-
+	// Filter before divert. The outbound pass is what enters conntrack and
+	// what an ACL is allowed to drop. Diverting first handed public packets
+	// to Mihomo unseen, so the peer ACL then dropped every reply.
 	if filter != nil {
 		for i := 0; i < n; i++ {
 			if filter.FilterOutbound(bufs[i][offset:offset+sizes[i]], sizes[i]) {
@@ -100,6 +99,10 @@ func (d *FilteredDevice) Read(bufs [][]byte, sizes []int, offset int) (n int, er
 				i--
 			}
 		}
+	}
+
+	if divert != nil {
+		n = divertOutbound(bufs, sizes, n, offset, divert)
 	}
 
 	if pc := d.capture.Load(); pc != nil {
@@ -153,13 +156,15 @@ func (d *FilteredDevice) deviceRead(bufs [][]byte, sizes []int, offset int) (n i
 }
 
 // Inject delivers one IP packet toward the host, as a packet arriving on the TUN.
+// Mihomo builds these replies locally. They are not peer traffic, so the
+// inbound peer ACL does not apply; that ACL drops any source it does not know.
 func (d *FilteredDevice) Inject(packet []byte) error {
 	if len(packet) == 0 {
 		return nil
 	}
 	buf := make([]byte, len(packet))
 	copy(buf, packet)
-	_, err := d.Write([][]byte{buf}, 0)
+	_, err := d.deviceWrite([][]byte{buf}, 0)
 	return err
 }
 
