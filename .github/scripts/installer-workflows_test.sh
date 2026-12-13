@@ -404,10 +404,29 @@ cat >"$tmp/java" <<'EOF'
 #!/bin/sh
 # args: -cp <classpath> AddApkSigningBlock <input> <output> ...
 python3 - "$5" <<'PY'
+import io
+import struct
 import sys
 import zipfile
-with zipfile.ZipFile(sys.argv[1], "w") as apk:
+
+raw = io.BytesIO()
+with zipfile.ZipFile(raw, "w") as apk:
     apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+data = raw.getvalue()
+eocd = data.rfind(b"PK\x05\x06")
+cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
+cd_size = struct.unpack_from("<I", data, eocd + 12)[0]
+padding = (4096 - (cd_off % 4096)) % 4096
+block = bytearray(4096)
+size_field = 4096 - 8
+struct.pack_into("<Q", block, 0, size_field)
+struct.pack_into("<Q", block, 4096 - 24, size_field)
+block[4096 - 16:] = b"APK Sig Block 42"
+before = data[:cd_off] + bytes(padding)
+central = data[cd_off:cd_off + cd_size]
+eocd_out = bytearray(data[eocd:eocd + 22])
+struct.pack_into("<I", eocd_out, 16, len(before) + len(block))
+open(sys.argv[1], "wb").write(before + block + central + eocd_out + data[eocd + 22:])
 PY
 EOF
 chmod +x "$stub" "$tmp/zipalign" "$tmp/jarsigner" "$tmp/aapt" "$tmp/javac" "$tmp/java"

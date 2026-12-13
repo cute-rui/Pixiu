@@ -213,17 +213,35 @@ if pos != eocd:
     raise SystemExit("central directory does not end at the EOCD")
 
 order = sorted(recs, key=lambda rec: rec["lfh"])
-removed = 0
-for rec in order:
-    rec["add"] = removed
-    if rec["flag"] & 8:
-        removed += 16
-
-out = bytearray()
-for rec in order:
+for index, rec in enumerate(order):
     lfh = rec["lfh"]
     if data[lfh:lfh + 4] != b"PK\x03\x04":
         raise SystemExit("bad local header")
+    name_len = u16(data, lfh + 26)
+    extra_len = u16(data, lfh + 28)
+    data_off = lfh + 30 + name_len + extra_len
+    next_off = order[index + 1]["lfh"] if index + 1 < len(order) else cd_off
+    tail = next_off - (data_off + rec["comp"])
+    if tail < 0:
+        raise SystemExit("zip entries overlap")
+    if u16(data, lfh + 6) & 8 and tail >= 16 and data[data_off + rec["comp"]:data_off + rec["comp"] + 4] == b"PK\x07\x08":
+        rec["desc"] = 16
+    elif u16(data, lfh + 6) & 8 and tail >= 12 and data[data_off + rec["comp"]:data_off + rec["comp"] + 4] != b"PK\x03\x04":
+        rec["desc"] = 12
+    else:
+        # zipalign sometimes leaves the data-descriptor flag set after the
+        # descriptor bytes are already gone. Clearing the flag is enough.
+        rec["desc"] = 0
+
+out = bytearray()
+cursor = 0
+removed = 0
+for rec in order:
+    lfh = rec["lfh"]
+    if lfh < cursor:
+        raise SystemExit("zip entries overlap")
+    if lfh > cursor:
+        out += data[cursor:lfh]
     name_len = u16(data, lfh + 26)
     extra_len = u16(data, lfh + 28)
     local_name = data[lfh + 30:lfh + 30 + name_len]
@@ -232,15 +250,14 @@ for rec in order:
         raise SystemExit("local and central entry names differ")
     data_off = lfh + 30 + name_len + extra_len
     blob = data[data_off:data_off + rec["comp"]]
-    if rec["flag"] & 8:
-        if data[data_off + rec["comp"]:data_off + rec["comp"] + 4] != b"PK\x07\x08":
-            raise SystemExit("missing data descriptor")
     if (u32(data, lfh + 14) != rec["crc"] or u32(data, lfh + 18) != rec["comp"]
             or u32(data, lfh + 22) != rec["uncomp"]):
         raise SystemExit("local header sizes do not match the central directory")
-    extra = pad_extra(local_extra, rec["add"])
+    extra = pad_extra(local_extra, removed)
     if len(out) + 30 + len(local_name) + len(extra) != data_off:
-        raise SystemExit("entry data would move")
+        raise SystemExit(
+            "entry data would move: " + local_name.decode("utf-8", "replace")
+        )
     flag = u16(data, lfh + 6) & ~8
     header = struct.pack(
         "<IHHHHHIIIHH",
@@ -257,8 +274,13 @@ for rec in order:
         len(extra),
     )
     rec["new_lfh"] = len(out)
-    rec["new_extra"] = extra
     out += header + local_name + extra + blob
+    removed += rec["desc"]
+    cursor = data_off + rec["comp"] + rec["desc"]
+if cursor < cd_off:
+    out += data[cursor:cd_off]
+elif cursor > cd_off:
+    raise SystemExit("entries run into the central directory")
 
 cd = bytearray()
 for rec in recs:
