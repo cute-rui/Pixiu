@@ -6,6 +6,11 @@
 # that the package contains no certificate, even when v2 and v3 verify.
 # jarsigner puts the manifest first. v2 and v3 are inserted afterwards without
 # moving ZIP entries, so that certificate stays visible.
+#
+# jarsigner also sets the ZIP data-descriptor flag. Android's package parser
+# cannot read those entries and reports that the package has no certificate.
+# The descriptors are removed after signing, without moving entry bytes, and
+# the v2 block is then placed on a 4096-byte boundary.
 set -euo pipefail
 
 dest="${1:?apk directory is required}"
@@ -129,6 +134,167 @@ sys.stdout.write(data[30:30 + name_len].decode())
 PY
 }
 
+# jarsigner leaves a 16-byte data descriptor after entries whose general-purpose
+# bit 3 is set. Later entries grow their local extra field by the number of
+# descriptor bytes removed before them, so entry data stays at the same offset
+# and zipalign still holds. JAR digests cover entry contents, not headers.
+clear_data_descriptors() {
+  python3 - "$1" "$2" <<'PY'
+import struct
+import sys
+
+src, dst = sys.argv[1], sys.argv[2]
+data = open(src, "rb").read()
+
+
+def u16(buf, off):
+    return struct.unpack_from("<H", buf, off)[0]
+
+
+def u32(buf, off):
+    return struct.unpack_from("<I", buf, off)[0]
+
+
+def find_eocd(buf):
+    start = max(0, len(buf) - 22 - 65535)
+    for off in range(len(buf) - 22, start - 1, -1):
+        if buf[off:off + 4] == b"PK\x05\x06":
+            comment = u16(buf, off + 20)
+            if off + 22 + comment == len(buf):
+                return off
+    raise SystemExit("APK has no end of central directory")
+
+
+def pad_extra(extra, add):
+    if add == 0:
+        return extra
+    if add < 4:
+        raise SystemExit("alignment pad is too small")
+    return extra + struct.pack("<HH", 0, add - 4) + bytes(add - 4)
+
+
+eocd = find_eocd(data)
+cd_off = u32(data, eocd + 16)
+cd_size = u32(data, eocd + 12)
+count = u16(data, eocd + 10)
+if cd_off + cd_size != eocd:
+    raise SystemExit("descriptors must be cleared before the signing block is added")
+comment = data[eocd + 22:]
+
+recs = []
+pos = cd_off
+for _ in range(count):
+    if data[pos:pos + 4] != b"PK\x01\x02":
+        raise SystemExit("bad central directory")
+    name_len = u16(data, pos + 28)
+    extra_len = u16(data, pos + 30)
+    comment_len = u16(data, pos + 32)
+    body = pos + 46
+    recs.append({
+        "ver_made": u16(data, pos + 4),
+        "ver_need": u16(data, pos + 6),
+        "flag": u16(data, pos + 8),
+        "method": u16(data, pos + 10),
+        "time": u16(data, pos + 12),
+        "date": u16(data, pos + 14),
+        "crc": u32(data, pos + 16),
+        "comp": u32(data, pos + 20),
+        "uncomp": u32(data, pos + 24),
+        "disk": u16(data, pos + 34),
+        "iattr": u16(data, pos + 36),
+        "eattr": u32(data, pos + 38),
+        "lfh": u32(data, pos + 42),
+        "name": data[body:body + name_len],
+        "cd_extra": data[body + name_len:body + name_len + extra_len],
+        "cmt": data[body + name_len + extra_len:body + name_len + extra_len + comment_len],
+    })
+    pos += 46 + name_len + extra_len + comment_len
+if pos != eocd:
+    raise SystemExit("central directory does not end at the EOCD")
+
+order = sorted(recs, key=lambda rec: rec["lfh"])
+removed = 0
+for rec in order:
+    rec["add"] = removed
+    if rec["flag"] & 8:
+        removed += 16
+
+out = bytearray()
+for rec in order:
+    lfh = rec["lfh"]
+    if data[lfh:lfh + 4] != b"PK\x03\x04":
+        raise SystemExit("bad local header")
+    name_len = u16(data, lfh + 26)
+    extra_len = u16(data, lfh + 28)
+    local_name = data[lfh + 30:lfh + 30 + name_len]
+    local_extra = data[lfh + 30 + name_len:lfh + 30 + name_len + extra_len]
+    if local_name != rec["name"]:
+        raise SystemExit("local and central entry names differ")
+    data_off = lfh + 30 + name_len + extra_len
+    blob = data[data_off:data_off + rec["comp"]]
+    if rec["flag"] & 8:
+        if data[data_off + rec["comp"]:data_off + rec["comp"] + 4] != b"PK\x07\x08":
+            raise SystemExit("missing data descriptor")
+    if (u32(data, lfh + 14) != rec["crc"] or u32(data, lfh + 18) != rec["comp"]
+            or u32(data, lfh + 22) != rec["uncomp"]):
+        raise SystemExit("local header sizes do not match the central directory")
+    extra = pad_extra(local_extra, rec["add"])
+    if len(out) + 30 + len(local_name) + len(extra) != data_off:
+        raise SystemExit("entry data would move")
+    flag = u16(data, lfh + 6) & ~8
+    header = struct.pack(
+        "<IHHHHHIIIHH",
+        0x04034B50,
+        u16(data, lfh + 4),
+        flag,
+        u16(data, lfh + 8),
+        u16(data, lfh + 10),
+        u16(data, lfh + 12),
+        rec["crc"],
+        rec["comp"],
+        rec["uncomp"],
+        len(local_name),
+        len(extra),
+    )
+    rec["new_lfh"] = len(out)
+    rec["new_extra"] = extra
+    out += header + local_name + extra + blob
+
+cd = bytearray()
+for rec in recs:
+    name = rec["name"]
+    extra = rec["cd_extra"]
+    entry_comment = rec["cmt"]
+    cd += struct.pack(
+        "<IHHHHHHIIIHHHHHII",
+        0x02014B50,
+        rec["ver_made"],
+        rec["ver_need"],
+        rec["flag"] & ~8,
+        rec["method"],
+        rec["time"],
+        rec["date"],
+        rec["crc"],
+        rec["comp"],
+        rec["uncomp"],
+        len(name),
+        len(extra),
+        len(entry_comment),
+        rec["disk"],
+        rec["iattr"],
+        rec["eattr"],
+        rec["new_lfh"],
+    )
+    cd += name + extra + entry_comment
+
+cd_off_out = len(out)
+eocd_out = bytearray(data[eocd:eocd + 22])
+struct.pack_into("<I", eocd_out, 12, len(cd))
+struct.pack_into("<I", eocd_out, 16, cd_off_out)
+open(dst, "wb").write(out + cd + eocd_out + comment)
+PY
+}
+
 for abi in "${want[@]}"; do
   apk="${dest}/pixiu-android-${abi}.apk"
   work=$(mktemp -d)
@@ -144,19 +310,59 @@ for abi in "${want[@]}"; do
     "${work}/aligned.apk" \
     "${ANDROID_KEY_ALIAS}"
   "${zipalign}" -f -p 4 "${work}/v1.apk" "${work}/v1aligned.apk"
-  min_sdk=$("${aapt}" dump badging "${work}/v1aligned.apk" | sed -n "s/.*sdkVersion:'\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)
+  clear_data_descriptors "${work}/v1aligned.apk" "${work}/v1clean.apk"
+  min_sdk=$("${aapt}" dump badging "${work}/v1clean.apk" | sed -n "s/.*sdkVersion:'\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)
   if [ -z "${min_sdk}" ]; then
     echo "could not read minSdk from $(basename "${apk}")" >&2
     exit 1
   fi
   "${java_bin}" -cp "${classes}:${apksigner_jar}" AddApkSigningBlock \
-    "${work}/v1aligned.apk" \
+    "${work}/v1clean.apk" \
     "${work}/signed.apk" \
     "${ANDROID_KEYSTORE_FILE}" \
     "${ANDROID_KEY_ALIAS}" \
     "${min_sdk}"
   if [ "$(first_entry "${work}/signed.apk")" != "META-INF/MANIFEST.MF" ]; then
     echo "$(basename "${apk}") does not start with META-INF/MANIFEST.MF" >&2
+    exit 1
+  fi
+  if ! python3 - "${work}/signed.apk" <<'PY'
+import struct
+import sys
+
+data = open(sys.argv[1], "rb").read()
+start = max(0, len(data) - 22 - 65535)
+eocd = None
+for off in range(len(data) - 22, start - 1, -1):
+    if data[off:off + 4] == b"PK\x05\x06":
+        comment = struct.unpack_from("<H", data, off + 20)[0]
+        if off + 22 + comment == len(data):
+            eocd = off
+            break
+if eocd is None:
+    sys.exit("no end of central directory")
+cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
+if data[cd_off - 16:cd_off] != b"APK Sig Block 42":
+    sys.exit("signing block magic is not in front of the central directory")
+size = struct.unpack_from("<Q", data, cd_off - 24)[0]
+block_start = cd_off - (size + 8)
+if block_start % 4096 != 0 or (size + 8) % 4096 != 0:
+    sys.exit(f"signing block is not page-aligned: start={block_start} size={size + 8}")
+pos = cd_off
+count = struct.unpack_from("<H", data, eocd + 10)[0]
+for _ in range(count):
+    if data[pos:pos + 4] != b"PK\x01\x02":
+        sys.exit("bad central directory")
+    flag = struct.unpack_from("<H", data, pos + 8)[0]
+    if flag & 8:
+        sys.exit("data descriptor flag remains")
+    name_len = struct.unpack_from("<H", data, pos + 28)[0]
+    extra_len = struct.unpack_from("<H", data, pos + 30)[0]
+    comment_len = struct.unpack_from("<H", data, pos + 32)[0]
+    pos += 46 + name_len + extra_len + comment_len
+PY
+  then
+    echo "$(basename "${apk}") signing block or data descriptors are wrong" >&2
     exit 1
   fi
   if ! "${zipalign}" -c -p 4 "${work}/signed.apk"; then

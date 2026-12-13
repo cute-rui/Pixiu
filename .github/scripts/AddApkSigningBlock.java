@@ -24,6 +24,10 @@ import java.util.List;
  * entries. apksigner rewrites the archive and leaves META-INF/MANIFEST.MF at
  * the end, which makes JarInputStream report that the package has no
  * certificate.
+ *
+ * <p>The signing block starts on a 4096-byte boundary. Its size is already a
+ * multiple of 4096. A block that starts elsewhere is rejected by current
+ * package parsers as an APK with no certificates.
  */
 public final class AddApkSigningBlock {
     private AddApkSigningBlock() {
@@ -67,11 +71,20 @@ public final class AddApkSigningBlock {
             System.exit(1);
         }
 
-        ByteBuffer before = ByteBuffer.wrap(apk, 0, cdOffset);
-        ByteBuffer centralDirectory = ByteBuffer.wrap(apk, cdOffset, cdSize);
+        // Verifiers digest the EOCD as if its central-directory offset were the
+        // start of the signing block, then read the real offset from the file.
+        final int page = 4096;
+        int padding = (page - (cdOffset % page)) % page;
+        byte[] beforeBytes = new byte[cdOffset + padding];
+        System.arraycopy(apk, 0, beforeBytes, 0, cdOffset);
+        byte[] centralDirectoryBytes = new byte[cdSize];
+        System.arraycopy(apk, cdOffset, centralDirectoryBytes, 0, cdSize);
         byte[] eocdBytes = new byte[apk.length - eocdOffset];
         System.arraycopy(apk, eocdOffset, eocdBytes, 0, eocdBytes.length);
-        ByteBuffer endOfCentralDirectory = ByteBuffer.wrap(eocdBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] digestEocdBytes = eocdBytes.clone();
+        ByteBuffer digestEocd = ByteBuffer.wrap(digestEocdBytes).order(ByteOrder.LITTLE_ENDIAN);
+        digestEocd.position(0);
+        ZipUtils.setZipEocdCentralDirectoryOffset(digestEocd, beforeBytes.length);
 
         SignerConfig signer = new SignerConfig();
         signer.privateKey = privateKey;
@@ -84,35 +97,39 @@ public final class AddApkSigningBlock {
 
         var v2 = V2SchemeSigner.generateApkSignatureSchemeV2Block(
                 RunnablesExecutor.SINGLE_THREADED,
-                DataSources.asDataSource(before.duplicate()),
-                DataSources.asDataSource(centralDirectory.duplicate()),
-                DataSources.asDataSource(endOfCentralDirectory.duplicate()),
+                DataSources.asDataSource(ByteBuffer.wrap(beforeBytes)),
+                DataSources.asDataSource(ByteBuffer.wrap(centralDirectoryBytes)),
+                DataSources.asDataSource(ByteBuffer.wrap(digestEocdBytes)),
                 signers,
                 false);
         signer.signatureAlgorithms = V3SchemeSigner.getSuggestedSignatureAlgorithms(
                 certificates.get(0).getPublicKey(), minSdk, false, false);
         var v3 = V3SchemeSigner.generateApkSignatureSchemeV3Block(
                 RunnablesExecutor.SINGLE_THREADED,
-                DataSources.asDataSource(before.duplicate()),
-                DataSources.asDataSource(centralDirectory.duplicate()),
-                DataSources.asDataSource(endOfCentralDirectory.duplicate()),
+                DataSources.asDataSource(ByteBuffer.wrap(beforeBytes)),
+                DataSources.asDataSource(ByteBuffer.wrap(centralDirectoryBytes)),
+                DataSources.asDataSource(ByteBuffer.wrap(digestEocdBytes)),
                 signers);
 
         List<Pair<byte[], Integer>> blocks = new ArrayList<>();
         blocks.add(v2.signingSchemeBlock);
         blocks.add(v3.signingSchemeBlock);
         byte[] signingBlock = ApkSigningBlockUtils.generateApkSigningBlock(blocks);
-        ByteBuffer patchedEocd = endOfCentralDirectory.duplicate();
-        patchedEocd.order(ByteOrder.LITTLE_ENDIAN);
-        patchedEocd.position(0);
-        ZipUtils.setZipEocdCentralDirectoryOffset(patchedEocd, cdOffset + (long) signingBlock.length);
+        if (beforeBytes.length % page != 0 || signingBlock.length % page != 0) {
+            System.err.println("signing block is not page-aligned");
+            System.exit(1);
+        }
+        byte[] outEocdBytes = eocdBytes.clone();
+        ByteBuffer outEocd = ByteBuffer.wrap(outEocdBytes).order(ByteOrder.LITTLE_ENDIAN);
+        outEocd.position(0);
+        ZipUtils.setZipEocdCentralDirectoryOffset(
+                outEocd, beforeBytes.length + (long) signingBlock.length);
 
         try (OutputStream out = Files.newOutputStream(output)) {
-            out.write(apk, 0, cdOffset);
+            out.write(beforeBytes);
             out.write(signingBlock);
-            out.write(apk, cdOffset, cdSize);
-            out.write(eocdBytes);
-            // setZipEocd mutates the buffer that wraps eocdBytes.
+            out.write(centralDirectoryBytes);
+            out.write(outEocdBytes);
         }
     }
 
