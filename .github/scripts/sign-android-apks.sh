@@ -134,10 +134,9 @@ sys.stdout.write(data[30:30 + name_len].decode())
 PY
 }
 
-# jarsigner leaves a 16-byte data descriptor after entries whose general-purpose
-# bit 3 is set. Later entries grow their local extra field by the number of
-# descriptor bytes removed before them, so entry data stays at the same offset
-# and zipalign still holds. JAR digests cover entry contents, not headers.
+# jarsigner sets the ZIP data-descriptor flag. Android then reports that the
+# package has no certificate. Strip the descriptors here and let the following
+# zipalign restore entry alignment. JAR digests cover entry contents, not headers.
 clear_data_descriptors() {
   python3 - "$1" "$2" <<'PY'
 import struct
@@ -163,14 +162,6 @@ def find_eocd(buf):
             if off + 22 + comment == len(buf):
                 return off
     raise SystemExit("APK has no end of central directory")
-
-
-def pad_extra(extra, add):
-    if add == 0:
-        return extra
-    if add < 4:
-        raise SystemExit("alignment pad is too small")
-    return extra + struct.pack("<HH", 0, add - 4) + bytes(add - 4)
 
 
 eocd = find_eocd(data)
@@ -212,36 +203,11 @@ for _ in range(count):
 if pos != eocd:
     raise SystemExit("central directory does not end at the EOCD")
 
-order = sorted(recs, key=lambda rec: rec["lfh"])
-for index, rec in enumerate(order):
+out = bytearray()
+for rec in sorted(recs, key=lambda rec: rec["lfh"]):
     lfh = rec["lfh"]
     if data[lfh:lfh + 4] != b"PK\x03\x04":
         raise SystemExit("bad local header")
-    name_len = u16(data, lfh + 26)
-    extra_len = u16(data, lfh + 28)
-    data_off = lfh + 30 + name_len + extra_len
-    next_off = order[index + 1]["lfh"] if index + 1 < len(order) else cd_off
-    tail = next_off - (data_off + rec["comp"])
-    if tail < 0:
-        raise SystemExit("zip entries overlap")
-    if u16(data, lfh + 6) & 8 and tail >= 16 and data[data_off + rec["comp"]:data_off + rec["comp"] + 4] == b"PK\x07\x08":
-        rec["desc"] = 16
-    elif u16(data, lfh + 6) & 8 and tail >= 12 and data[data_off + rec["comp"]:data_off + rec["comp"] + 4] != b"PK\x03\x04":
-        rec["desc"] = 12
-    else:
-        # zipalign sometimes leaves the data-descriptor flag set after the
-        # descriptor bytes are already gone. Clearing the flag is enough.
-        rec["desc"] = 0
-
-out = bytearray()
-cursor = 0
-removed = 0
-for rec in order:
-    lfh = rec["lfh"]
-    if lfh < cursor:
-        raise SystemExit("zip entries overlap")
-    if lfh > cursor:
-        out += data[cursor:lfh]
     name_len = u16(data, lfh + 26)
     extra_len = u16(data, lfh + 28)
     local_name = data[lfh + 30:lfh + 30 + name_len]
@@ -249,15 +215,10 @@ for rec in order:
     if local_name != rec["name"]:
         raise SystemExit("local and central entry names differ")
     data_off = lfh + 30 + name_len + extra_len
-    blob = data[data_off:data_off + rec["comp"]]
-    if (u32(data, lfh + 14) != rec["crc"] or u32(data, lfh + 18) != rec["comp"]
-            or u32(data, lfh + 22) != rec["uncomp"]):
-        raise SystemExit("local header sizes do not match the central directory")
-    extra = pad_extra(local_extra, removed)
-    if len(out) + 30 + len(local_name) + len(extra) != data_off:
-        raise SystemExit(
-            "entry data would move: " + local_name.decode("utf-8", "replace")
-        )
+    end = data_off + rec["comp"]
+    if end > len(data):
+        raise SystemExit("entry extends past the archive")
+    blob = data[data_off:end]
     flag = u16(data, lfh + 6) & ~8
     header = struct.pack(
         "<IHHHHHIIIHH",
@@ -271,16 +232,11 @@ for rec in order:
         rec["comp"],
         rec["uncomp"],
         len(local_name),
-        len(extra),
+        len(local_extra),
     )
     rec["new_lfh"] = len(out)
-    out += header + local_name + extra + blob
-    removed += rec["desc"]
-    cursor = data_off + rec["comp"] + rec["desc"]
-if cursor < cd_off:
-    out += data[cursor:cd_off]
-elif cursor > cd_off:
-    raise SystemExit("entries run into the central directory")
+    rec["out_flag"] = flag
+    out += header + local_name + local_extra + blob
 
 cd = bytearray()
 for rec in recs:
@@ -292,7 +248,7 @@ for rec in recs:
         0x02014B50,
         rec["ver_made"],
         rec["ver_need"],
-        rec["flag"] & ~8,
+        rec["out_flag"],
         rec["method"],
         rec["time"],
         rec["date"],
@@ -331,15 +287,15 @@ for abi in "${want[@]}"; do
     -signedjar "${work}/v1.apk" \
     "${work}/aligned.apk" \
     "${ANDROID_KEY_ALIAS}"
-  "${zipalign}" -f -p 4 "${work}/v1.apk" "${work}/v1aligned.apk"
-  clear_data_descriptors "${work}/v1aligned.apk" "${work}/v1clean.apk"
+  clear_data_descriptors "${work}/v1.apk" "${work}/v1clean.apk"
+  "${zipalign}" -f -p 4 "${work}/v1clean.apk" "${work}/v1aligned.apk"
   min_sdk=$("${aapt}" dump badging "${work}/v1clean.apk" | sed -n "s/.*sdkVersion:'\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)
   if [ -z "${min_sdk}" ]; then
     echo "could not read minSdk from $(basename "${apk}")" >&2
     exit 1
   fi
   "${java_bin}" -cp "${classes}:${apksigner_jar}" AddApkSigningBlock \
-    "${work}/v1clean.apk" \
+    "${work}/v1aligned.apk" \
     "${work}/signed.apk" \
     "${ANDROID_KEYSTORE_FILE}" \
     "${ANDROID_KEY_ALIAS}" \
