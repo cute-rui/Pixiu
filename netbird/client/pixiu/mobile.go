@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	log "github.com/sirupsen/logrus"
+
 	"github.com/pixiu/mihomo-bridge"
 
 	"github.com/netbirdio/netbird/client/iface/device"
@@ -160,12 +162,16 @@ func splitList(text string) []string {
 
 func (c *Controller) applyDivertLocked() {
 	if c.device == nil {
+		if c.engine.SelectedNode() != "" {
+			log.Warn("pixiu divert skipped: tun filter is not attached")
+		}
 		return
 	}
 	if c.engine.SelectedNode() == "" {
 		c.device.SetDivert(nil, nil)
 		return
 	}
+	log.Infof("pixiu divert installed, stay prefixes %d", len(c.extra))
 	c.device.SetDivert(packetSink{engine: c.engine}, c.extra)
 }
 

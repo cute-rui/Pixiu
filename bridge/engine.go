@@ -117,6 +117,7 @@ func (e *Engine) WritePacket(packet []byte) error {
 	selected := e.selected
 	e.mu.Unlock()
 	if selected == "" {
+		noteOnce("divert-idle", "pixiu divert dropped: exit node is not selected")
 		return errors.New("mihomo exit node is not selected")
 	}
 	noteDivert(packet)

@@ -600,7 +600,6 @@ func (e *Engine) Start(netbirdConfig *mgmProto.NetbirdConfig, mgmtURL *url.URL) 
 	}
 	e.wgInterface = wgIface
 	e.statusRecorder.SetWgIface(wgIface)
-	pixiu.AttachDevice(wgIface.GetDevice())
 
 	// start flow manager right after interface creation
 	publicKey := e.config.WgPrivateKey.PublicKey()
@@ -663,6 +662,10 @@ func (e *Engine) Start(netbirdConfig *mgmProto.NetbirdConfig, mgmtURL *url.URL) 
 	if filteredDevice := e.wgInterface.GetDevice(); filteredDevice != nil {
 		filteredDevice.SetPanicHandler(e.triggerClientRestart)
 	}
+	// Android creates the filtered device inside CreateOnAndroid, which runs
+	// above. Attaching earlier records a nil device, so a selected Mihomo node
+	// never receives tun packets.
+	pixiu.AttachDevice(e.wgInterface.GetDevice())
 
 	if err := e.createFirewall(); err != nil {
 		return err
