@@ -119,7 +119,12 @@ func (e *Engine) WritePacket(packet []byte) error {
 	if selected == "" {
 		return errors.New("mihomo exit node is not selected")
 	}
-	return e.packets.inject(packet)
+	noteDivert(packet)
+	err := e.packets.inject(packet)
+	if err != nil {
+		noteOnce("inject:"+err.Error(), "pixiu inject "+err.Error())
+	}
+	return err
 }
 
 // UpdateSubscription fetches one subscription and hot-reloads Mihomo.

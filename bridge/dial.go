@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	mlog "github.com/metacubex/mihomo/log"
 )
 
 func parseAddr(s string) (netip.Addr, error) {
@@ -49,8 +50,10 @@ func physicalInterface() string {
 func installDialHook(extra []netip.Prefix, protect ProtectFunc, iface string) {
 	if protect == nil && iface == "" {
 		dialer.DefaultSocketHook = nil
+		mlog.Infoln("pixiu dial hook cleared")
 		return
 	}
+	mlog.Infoln("pixiu dial hook protect %t iface %s", protect != nil, iface)
 	dialer.DefaultSocketHook = func(network, address string, c syscall.RawConn) error {
 		return controlSocket(network, address, c, extra, protect, iface)
 	}
@@ -62,12 +65,15 @@ func controlSocket(network, address string, c syscall.RawConn, extra []netip.Pre
 		host = address
 	}
 	if ip, err := netip.ParseAddr(host); err == nil && leaveUnbound(ip, extra) {
+		noteOnce("dial-stay:"+address, "pixiu dial "+address+" stay in tunnel")
 		return nil
 	}
 	if iface == "" && (protect == nil || c == nil) {
+		noteOnce("dial-open:"+address, "pixiu dial "+address+" left unbound")
 		return nil
 	}
 	if c == nil {
+		noteOnce("dial-noconn:"+address, "pixiu dial "+address+" has no socket")
 		return nil
 	}
 	var opErr error
@@ -82,9 +88,15 @@ func controlSocket(network, address string, c syscall.RawConn, extra []netip.Pre
 			opErr = errors.New("failed to exclude dial from the tunnel")
 		}
 	}); err != nil {
+		noteOnce("dial-control:"+address, "pixiu dial "+address+" control: "+err.Error())
 		return err
 	}
-	return opErr
+	if opErr != nil {
+		noteOnce("dial-op:"+address, "pixiu dial "+address+" "+opErr.Error())
+		return opErr
+	}
+	noteOnce("dial-out:"+address, "pixiu dial "+address+" protected")
+	return nil
 }
 
 func leaveUnbound(ip netip.Addr, extra []netip.Prefix) bool {

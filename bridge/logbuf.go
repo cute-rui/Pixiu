@@ -7,12 +7,32 @@ import (
 	mlog "github.com/metacubex/mihomo/log"
 )
 
-const logCap = 200
+const logCap = 2000
 
 var (
 	logMu    sync.Mutex
 	logLines []string
+	seenMu   sync.Mutex
+	seen     = map[string]struct{}{}
 )
+
+// noteOnce records one info line per key. The exit path repeats the same
+// dial and the same destination; the ring would otherwise keep only ruleset
+// updates and drop the line that says where a flow actually went.
+func noteOnce(key, line string) {
+	seenMu.Lock()
+	if len(seen) > 500 {
+		seen = map[string]struct{}{}
+	}
+	if _, ok := seen[key]; ok {
+		seenMu.Unlock()
+		return
+	}
+	seen[key] = struct{}{}
+	seenMu.Unlock()
+	// Infoln treats the first argument as a format string.
+	mlog.Infoln("%s", line)
+}
 
 func init() {
 	mlog.SetLevel(mlog.INFO)

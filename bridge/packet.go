@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
@@ -11,6 +12,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/sing"
 	"github.com/metacubex/mihomo/listener/sing_tun"
+	mlog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/sing-tun"
 )
@@ -69,7 +71,7 @@ func (p *packetStack) start() error {
 		},
 		UDPTimeout: sing.UDPTimeout,
 		Handler:    handler,
-		Logger:     discardLogger{},
+		Logger:     stackLogger{},
 	})
 	if err != nil {
 		return err
@@ -79,6 +81,7 @@ func (p *packetStack) start() error {
 		return err
 	}
 	p.stack = stack
+	mlog.Infoln("pixiu system stack up %s", gateway.String())
 	return nil
 }
 
@@ -218,15 +221,89 @@ func (t *tunPipe) Close() error {
 	return nil
 }
 
-// discardLogger keeps the system stack from requiring a logging backend in tests.
-type discardLogger struct{}
+// stackLogger forwards the system stack into the Mihomo log.
+// Debug stays quiet. The other levels are kept once per distinct message,
+// with ports collapsed, so a NAT failure shows up without a line per packet.
+type stackLogger struct{}
 
-func (discardLogger) Trace(...any) {}
-func (discardLogger) Debug(...any) {}
-func (discardLogger) Info(...any)  {}
-func (discardLogger) Warn(...any)  {}
-func (discardLogger) Error(...any) {}
-func (discardLogger) Fatal(...any) {}
-func (discardLogger) Panic(...any) {}
+func (stackLogger) Trace(args ...any) {
+	stackNote("pixiu stack trace", args...)
+}
+func (stackLogger) Debug(args ...any) {}
+func (stackLogger) Info(args ...any) {
+	stackNote("pixiu stack", args...)
+}
+func (stackLogger) Warn(args ...any) {
+	stackNote("pixiu stack warn", args...)
+}
+func (stackLogger) Error(args ...any) {
+	stackNote("pixiu stack error", args...)
+}
+func (stackLogger) Fatal(args ...any) {
+	mlog.Infoln("pixiu stack fatal %s", fmt.Sprint(args...))
+}
+func (stackLogger) Panic(args ...any) {
+	mlog.Infoln("pixiu stack panic %s", fmt.Sprint(args...))
+}
+
+// stackNote keeps one line per distinct stack message. Ports and sequence
+// numbers change on every packet; collapsing digits stops a NAT failure from
+// filling the ring with the same sentence.
+func stackNote(prefix string, args ...any) {
+	line := prefix + " " + fmt.Sprint(args...)
+	noteOnce("stack:"+traceKey(line), line)
+}
+
+func traceKey(s string) string {
+	b := make([]byte, 0, len(s))
+	digit := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			if !digit {
+				b = append(b, '#')
+				digit = true
+			}
+			continue
+		}
+		digit = false
+		b = append(b, c)
+	}
+	if len(b) > 180 {
+		b = b[:180]
+	}
+	return string(b)
+}
+
+func noteDivert(packet []byte) {
+	dst, ok := packetDestination(packet)
+	if !ok {
+		noteOnce("divert-bad", "pixiu divert unreadable packet")
+		return
+	}
+	noteOnce("divert:"+dst.String(), "pixiu divert "+dst.String())
+}
+
+func packetDestination(packet []byte) (netip.Addr, bool) {
+	if len(packet) < 1 {
+		return netip.Addr{}, false
+	}
+	switch packet[0] >> 4 {
+	case 4:
+		if len(packet) < 20 {
+			return netip.Addr{}, false
+		}
+		return netip.AddrFrom4([4]byte{packet[16], packet[17], packet[18], packet[19]}), true
+	case 6:
+		if len(packet) < 40 {
+			return netip.Addr{}, false
+		}
+		var dst [16]byte
+		copy(dst[:], packet[24:40])
+		return netip.AddrFrom16(dst), true
+	default:
+		return netip.Addr{}, false
+	}
+}
 
 var errStackDown = errors.New("mihomo stack is not running")

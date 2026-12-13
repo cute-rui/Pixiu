@@ -26,4 +26,15 @@ func TestLogcatMessageFormat(t *testing.T) {
 		t.Errorf("The log messages don't match. Expected: '%s', got: '%s'", expectedString, parsedString)
 	}
 
+	missingSource := &logrus.Entry{
+		Data:    logrus.Fields{"peer": "abc"},
+		Level:   4,
+		Message: "received answer",
+	}
+	result, _ = formatter.Format(missingSource)
+	parsedString = string(result)
+	expectedString = "[INFO] [peer: abc] received answer\n"
+	if parsedString != expectedString {
+		t.Errorf("nil source formatted as %q", parsedString)
+	}
 }

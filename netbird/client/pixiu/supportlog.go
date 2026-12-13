@@ -3,6 +3,7 @@
 package pixiu
 
 import (
+	"runtime"
 	"strings"
 	"sync"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/pixiu/mihomo-bridge"
 )
 
-const netbirdLogCap = 200
+const netbirdLogCap = 800
 
 var (
 	netbirdMu    sync.Mutex
@@ -19,7 +20,42 @@ var (
 )
 
 func init() {
+	// Mihomo prints into the process-wide logrus logger, and this hook would
+	// otherwise keep a second copy. The clash section already has those lines.
+	// Mark them first so the NetBird ring keeps the handshake.
+	log.AddHook(clashDupHook{})
 	log.AddHook(netbirdHook{})
+}
+
+type clashDupHook struct{}
+
+func (clashDupHook) Levels() []log.Level {
+	return log.AllLevels
+}
+
+func (clashDupHook) Fire(entry *log.Entry) error {
+	if fromMihomoLog() {
+		if entry.Data == nil {
+			entry.Data = log.Fields{}
+		}
+		entry.Data["pixiuClash"] = true
+	}
+	return nil
+}
+
+func fromMihomoLog() bool {
+	var pcs [24]uintptr
+	n := runtime.Callers(1, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		if strings.Contains(frame.Function, "github.com/metacubex/mihomo/") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 type netbirdHook struct{}
@@ -29,6 +65,9 @@ func (netbirdHook) Levels() []log.Level {
 }
 
 func (netbirdHook) Fire(entry *log.Entry) error {
+	if entry.Data["pixiuClash"] != nil {
+		return nil
+	}
 	line, err := entry.String()
 	if err != nil {
 		return nil
