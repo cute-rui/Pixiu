@@ -361,6 +361,43 @@ if [ "$1" = "verify" ]; then
   printf '%s\n' "Signer #1 certificate DN: CN=Pixiu"
   exit 0
 fi
+out=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--out" ]; then
+    out=$arg
+  fi
+  prev=$arg
+done
+if [ -n "$out" ]; then
+  python3 - "$out" <<'PY'
+import io
+import struct
+import sys
+import zipfile
+
+raw = io.BytesIO()
+with zipfile.ZipFile(raw, "w") as apk:
+    apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+    apk.writestr("META-INF/PIXIU.SF", "Signature-Version: 1.0\n")
+    apk.writestr("META-INF/PIXIU.RSA", b"\x30\x03\x02\x01\x00")
+    apk.writestr("AndroidManifest.xml", b"<manifest/>")
+data = raw.getvalue()
+eocd = data.rfind(b"PK\x05\x06")
+cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
+cd_size = struct.unpack_from("<I", data, eocd + 12)[0]
+padding = (4096 - (cd_off % 4096)) % 4096
+block = bytearray(4096)
+size_field = 4096 - 8
+struct.pack_into("<Q", block, 0, size_field)
+struct.pack_into("<Q", block, 4096 - 24, size_field)
+block[4096 - 16:] = b"APK Sig Block 42"
+before = data[:cd_off] + bytes(padding)
+eocd_out = bytearray(data[eocd:eocd + 22])
+struct.pack_into("<I", eocd_out, 16, len(before) + len(block))
+open(sys.argv[1], "wb").write(before + block + data[cd_off:cd_off + cd_size] + eocd_out + data[eocd + 22:])
+PY
+fi
 exit 0
 EOF
 cat >"$tmp/zipalign" <<'EOF'
