@@ -73,4 +73,5 @@ jobs:
           target: default
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -dns-server 8.8.8.8
+          pre-emulator-launch-script: printf '\nhw.wifi=no\n' >> "${ANDROID_AVD_HOME}/test.avd/config.ini"
           script: bash .github/scripts/android-ss-emulator.sh

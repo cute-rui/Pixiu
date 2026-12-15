@@ -8,14 +8,20 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root/android-client"
 chmod +x ./gradlew
 adb wait-for-device
+adb root >/dev/null || true
+adb wait-for-device
 adb shell settings put global private_dns_mode off >/dev/null || true
-adb shell svc wifi enable >/dev/null || true
 adb logcat -G 16M >/dev/null || true
+# Phone AVDs sometimes learn 10.0.2.16 and never install the slirp gateway.
+if ! adb shell ip route | tr -d '\r' | grep -q '^default'; then
+  adb shell ip route add default via 10.0.2.2 dev eth0 \
+    || adb shell ip route add default via 10.0.2.2 dev wlan0
+fi
 echo "guest routes:"
-adb shell ip route || true
+adb shell ip route
 ready=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  if adb shell "toybox nc -z -w 3 1.1.1.1 443"; then
+  if adb shell "toybox nc -w 5 1.1.1.1 443 </dev/null"; then
     ready=1
     break
   fi
