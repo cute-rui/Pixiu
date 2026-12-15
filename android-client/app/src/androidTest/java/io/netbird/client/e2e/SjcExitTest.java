@@ -153,7 +153,7 @@ public class SjcExitTest {
             while ((n = in.read(tmp)) >= 0) {
                 buf.write(tmp, 0, n);
             }
-            return buf.toString(StandardCharsets.UTF_8);
+            return new String(buf.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             return "";
         }
