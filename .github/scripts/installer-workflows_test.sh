@@ -460,6 +460,9 @@ import zipfile
 raw = io.BytesIO()
 with zipfile.ZipFile(raw, "w") as apk:
     apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+    apk.writestr("META-INF/PIXIU.SF", "Signature-Version: 1.0\n")
+    apk.writestr("META-INF/PIXIU.RSA", b"\x30\x03\x02\x01\x00")
+    apk.writestr("AndroidManifest.xml", b"<manifest/>")
 data = raw.getvalue()
 eocd = data.rfind(b"PK\x05\x06")
 cd_off = struct.unpack_from("<I", data, eocd + 16)[0]

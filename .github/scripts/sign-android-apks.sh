@@ -2,14 +2,15 @@
 # Sign each per-ABI release APK with the existing release keystore.
 #
 # Android's installer reports "the package contains no certificates" unless
-# the JAR certificate is stored (not deflated), no entry uses a ZIP data
-# descriptor, and v2/v3 are the block apksigner itself writes.
-# apksigner deflates META-INF/*.SF when it creates the v1 files. jarsigner
-# stores them and puts MANIFEST.MF first. apksigner is then run with v1
-# left disabled, so it keeps those entries and only adds its own v2/v3 block.
+# the JAR certificate is stored, MANIFEST.MF is the first ZIP entry, no entry
+# uses a data descriptor, and a v2 block sits on a 4096-byte boundary.
+# apksigner deflates META-INF/*.SF, and with v1 disabled it drops the JAR
+# certificate entirely. jarsigner writes the stored v1 files. The v2 and v3
+# blocks are inserted afterwards without rewriting those entries.
 set -euo pipefail
 
 dest="${1:?apk directory is required}"
+script_dir=$(cd "$(dirname "$0")" && pwd)
 
 for name in ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
   if [ -z "${!name:-}" ]; then
@@ -38,6 +39,10 @@ fi
 
 tools_dir=$(cd "$(dirname "${apksigner}")" && pwd)
 zipalign="${ZIPALIGN:-${tools_dir}/zipalign}"
+aapt="${AAPT:-${tools_dir}/aapt}"
+apksigner_jar="${APKSIGNER_JAR:-${tools_dir}/lib/apksigner.jar}"
+java_bin="${JAVA:-java}"
+javac_bin="${JAVAC:-javac}"
 jarsigner="${JARSIGNER:-}"
 if [ -z "${jarsigner}" ] && [ -n "${JAVA_HOME:-}" ]; then
   jarsigner="${JAVA_HOME}/bin/jarsigner"
@@ -46,8 +51,8 @@ if [ -z "${jarsigner}" ]; then
   jarsigner=$(command -v jarsigner || true)
 fi
 
-if [ ! -x "${zipalign}" ]; then
-  echo "zipalign not found next to apksigner" >&2
+if [ ! -x "${zipalign}" ] || [ ! -x "${aapt}" ] || [ ! -f "${apksigner_jar}" ]; then
+  echo "zipalign, aapt, or apksigner.jar not found next to apksigner" >&2
   exit 1
 fi
 if [ -z "${jarsigner}" ] || [ ! -x "${jarsigner}" ]; then
@@ -83,6 +88,11 @@ for abi in "${want[@]}"; do
     exit 1
   fi
 done
+
+classes=$(mktemp -d)
+trap 'rm -rf "${classes}"' EXIT
+"${javac_bin}" --release 17 -cp "${apksigner_jar}" -d "${classes}" \
+  "${script_dir}/AddApkSigningBlock.java"
 
 require_scheme() {
   local certs="$1"
@@ -342,18 +352,19 @@ for abi in "${want[@]}"; do
     "${ANDROID_KEY_ALIAS}"
   clear_data_descriptors "${work}/v1.apk" "${work}/v1clean.apk"
   "${zipalign}" -f -p 4 "${work}/v1clean.apk" "${work}/v1aligned.apk"
-  # v1 stays as jarsigner wrote it. apksigner would deflate META-INF/*.SF.
-  "${apksigner}" sign \
-    --ks "${ANDROID_KEYSTORE_FILE}" \
-    --ks-key-alias "${ANDROID_KEY_ALIAS}" \
-    --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-    --key-pass env:ANDROID_KEY_PASSWORD \
-    --v1-signing-enabled false \
-    --v2-signing-enabled true \
-    --v3-signing-enabled true \
-    --v4-signing-enabled false \
-    --out "${work}/signed.apk" \
-    "${work}/v1aligned.apk"
+  min_sdk=$("${aapt}" dump badging "${work}/v1clean.apk" | sed -n "s/.*sdkVersion:'\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)
+  if [ -z "${min_sdk}" ]; then
+    echo "could not read minSdk from $(basename "${apk}")" >&2
+    exit 1
+  fi
+  # Do not run apksigner sign here. It either deflates META-INF/*.SF or, with
+  # v1 disabled, deletes the JAR certificate while rewriting the archive.
+  "${java_bin}" -cp "${classes}:${apksigner_jar}" AddApkSigningBlock \
+    "${work}/v1aligned.apk" \
+    "${work}/signed.apk" \
+    "${ANDROID_KEYSTORE_FILE}" \
+    "${ANDROID_KEY_ALIAS}" \
+    "${min_sdk}"
   if ! assert_installer_can_see_certificate "${work}/signed.apk"; then
     echo "$(basename "${apk}") has no certificate the installer can read" >&2
     exit 1
