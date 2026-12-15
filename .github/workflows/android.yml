@@ -3,8 +3,9 @@ name: android
 # Pushes to main are built by prerelease.yml so each commit is packaged once.
 # Pull requests, other branches, and manual runs still build and upload one
 # signed release APK per ABI. There is no universal APK and no AAB.
-# After assembleRelease, apksigner signs each ABI split again (v1, v2, and v3).
-# Gradle can leave a split with only a v2 signature, which has no JAR certificate.
+# After assembleRelease, jarsigner writes a stored v1 signature and apksigner
+# adds v2 and v3 without deflating META-INF/*.SF. Gradle can leave a split
+# with only a v2 signature, which has no JAR certificate.
 #
 # Release signing uses one keystore from Actions secrets, not the debug keystore.
 # The keystore is decoded only in this job, under RUNNER_TEMP, and is not written

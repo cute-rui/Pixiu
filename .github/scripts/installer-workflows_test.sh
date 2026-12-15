@@ -363,23 +363,34 @@ if [ "$1" = "verify" ]; then
 fi
 out=""
 prev=""
+v1=true
 for arg in "$@"; do
   if [ "$prev" = "--out" ]; then
     out=$arg
   fi
+  if [ "$prev" = "--v1-signing-enabled" ]; then
+    v1=$arg
+  fi
   prev=$arg
 done
 if [ -n "$out" ]; then
+  if [ "$v1" != "false" ]; then
+    export STUB_COMPRESS_SF=1
+  fi
   python3 - "$out" <<'PY'
 import io
+import os
 import struct
 import sys
 import zipfile
 
 raw = io.BytesIO()
+sf_mode = zipfile.ZIP_DEFLATED if os.environ.get("STUB_COMPRESS_SF") == "1" else zipfile.ZIP_STORED
 with zipfile.ZipFile(raw, "w") as apk:
     apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
-    apk.writestr("META-INF/PIXIU.SF", "Signature-Version: 1.0\n")
+    sf = zipfile.ZipInfo("META-INF/PIXIU.SF")
+    sf.compress_type = sf_mode
+    apk.writestr(sf, "Signature-Version: 1.0\n")
     apk.writestr("META-INF/PIXIU.RSA", b"\x30\x03\x02\x01\x00")
     apk.writestr("AndroidManifest.xml", b"<manifest/>")
 data = raw.getvalue()
