@@ -54,18 +54,24 @@ public class SjcExitTest {
         String token = UUID.randomUUID().toString().replace("-", "");
         String before = probe(token);
         assertFalse(before.contains(token));
-        Log.i(TAG, "probe-before=absent");
+        note("probe-before=absent");
 
         assertTrue("vpn did not connect", harness.connectAndAwait(90));
-        Log.i(TAG, "vpn=pixiu-ci");
+        note("vpn=pixiu-ci");
 
         applyWhenBound(activity, profile);
         activity.pixiuSelectNode("sjc");
-        Log.i(TAG, "node=sjc");
+        note("node=sjc");
 
         String after = probeFor(token, 90);
         assertTrue(after.contains(token));
-        Log.i(TAG, "probe-after=present token=" + token);
+        note("probe-after=present token=" + token);
+    }
+
+    private static void note(String line) {
+        Log.i(TAG, line);
+        System.out.println(line);
+        System.out.flush();
     }
 
     private static void applyWhenBound(MainActivity activity, String profile) throws Exception {
