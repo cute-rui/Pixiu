@@ -15,8 +15,9 @@ import org.junit.runner.RunWith;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -31,7 +32,7 @@ import static org.junit.Assert.fail;
 /**
  * Logs in as the one stable pixiu-ci peer, applies a Mihomo rule profile, and
  * checks that a probe token is absent before the node is selected and present
- * after. The profile and credentials are read from files and are not logged.
+ * after. The profile and credentials are read from the test assets and are not logged.
  */
 @RunWith(AndroidJUnit4.class)
 public class SjcExitTest {
@@ -40,8 +41,8 @@ public class SjcExitTest {
 
     @Test
     public void selectedNodeCarriesProbe() throws Exception {
-        Map<String, String> material = readMap(arg("material"));
-        String profile = readText(arg("profile"));
+        Map<String, String> material = parseMap(asset("pixiu-material"));
+        String profile = asset("pixiu-profile.yaml");
         Assume.assumeTrue(material.containsKey("url") && material.containsKey("key") && !profile.isEmpty());
 
         writeProfile(material.get("url"), material.get("key"));
@@ -144,29 +145,22 @@ public class SjcExitTest {
         }
     }
 
-    private static String arg(String name) {
-        String value = InstrumentationRegistry.getArguments().getString(name);
-        return value == null ? "" : value;
-    }
-
-    private static String readText(String path) throws Exception {
-        if (path.isEmpty()) {
-            return "";
-        }
-        try (FileInputStream in = new FileInputStream(path)) {
+    private static String asset(String name) {
+        try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open(name)) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] tmp = new byte[4096];
             int n;
             while ((n = in.read(tmp)) >= 0) {
                 buf.write(tmp, 0, n);
             }
-            return buf.toString(StandardCharsets.UTF_8.name());
+            return buf.toString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
         }
     }
 
-    private static Map<String, String> readMap(String path) throws Exception {
+    private static Map<String, String> parseMap(String text) {
         Map<String, String> out = new HashMap<>();
-        String text = readText(path);
         for (String line : text.split("\n")) {
             int cut = line.indexOf('=');
             if (cut <= 0) {

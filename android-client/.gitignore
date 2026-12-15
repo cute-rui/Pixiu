@@ -81,4 +81,6 @@ app/src/main/assets/index.android.bundle
 app/src/main/res/drawable-*/src_*
 app/src/main/res/drawable-*/node_modules_*
 google-services.json
+app/src/androidTest/assets/pixiu-material
+app/src/androidTest/assets/pixiu-profile.yaml
 lefthook.yml
