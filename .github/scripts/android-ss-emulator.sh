@@ -9,11 +9,24 @@ cd "$root/android-client"
 chmod +x ./gradlew
 adb wait-for-device
 adb shell settings put global private_dns_mode off >/dev/null || true
+adb shell svc wifi enable >/dev/null || true
 adb logcat -G 16M >/dev/null || true
-# The guest DNS proxy often never answers; 8.8.8.8 is set on the emulator
-# command line. Fail here if the guest still has no network.
-adb shell ping -c 1 -W 10 8.8.8.8
-adb shell ping -c 1 -W 10 dns.google
+echo "guest routes:"
+adb shell ip route || true
+ready=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  if adb shell "toybox nc -z -w 3 1.1.1.1 443"; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+if [ "$ready" != 1 ]; then
+  echo "guest has no route to the internet"
+  adb shell ip addr || true
+  exit 1
+fi
+echo "guest network ready"
 
 set +e
 ./gradlew :app:connectedDebugAndroidTest --no-daemon \
