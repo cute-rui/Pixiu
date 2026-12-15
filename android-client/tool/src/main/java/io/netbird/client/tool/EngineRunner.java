@@ -514,6 +514,13 @@ class EngineRunner {
         return json;
     }
 
+    public String pixiuApplyProfile(String yaml) throws Exception {
+        warnIfOnMainThread("pixiuApplyProfile");
+        String json = goClient.pixiuApplyProfile(yaml);
+        publishPixiuExcludes();
+        return json;
+    }
+
     public void syncPixiuSubscription(int trigger, Runnable clearNode, Runnable done) {
         PixiuSrvSync.submit(context, new PixiuSrvSync.Backend() {
             @Override

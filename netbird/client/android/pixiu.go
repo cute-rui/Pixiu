@@ -35,6 +35,12 @@ func (c *Client) PixiuUpdateSubscription(url string) (string, error) {
 	return pixiu.UpdateSubscription(context.Background(), url)
 }
 
+// PixiuApplyProfile hot-reloads Mihomo from profile YAML already on the device.
+func (c *Client) PixiuApplyProfile(yaml string) (string, error) {
+	c.pushPixiuUnderlay()
+	return pixiu.ApplyProfile([]byte(yaml))
+}
+
 // PixiuDiscoverSubscription looks up _pixiu._tcp.<management host>.
 // dnsServers is one non-tunnel resolver address per line. The JSON result
 // describes the profile URL; it does not write the subscription slot.

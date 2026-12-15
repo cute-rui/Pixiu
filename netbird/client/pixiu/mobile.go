@@ -102,6 +102,14 @@ func UpdateSubscription(ctx context.Context, rawURL string) (string, error) {
 	return engine.UpdateSubscription(ctx, rawURL)
 }
 
+// ApplyProfile hot-reloads Mihomo from a rule profile already in memory.
+func ApplyProfile(body []byte) (string, error) {
+	mu.Lock()
+	engine := controller.engine
+	mu.Unlock()
+	return engine.ApplySubscription(body, engine.SelectedNode())
+}
+
 // SelectNode enables one subscription node. Native default routes are not
 // selected here; the platform installs them only after this returns nil.
 // Restack reopens the Mihomo system stack after the platform rebuilds its tun.

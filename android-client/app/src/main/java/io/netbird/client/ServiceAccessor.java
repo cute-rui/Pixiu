@@ -30,6 +30,9 @@ public interface ServiceAccessor {
 
     String pixiuUpdateSubscription(String url) throws Exception;
 
+    /** Hot-reloads Mihomo from profile YAML already on the device. */
+    String pixiuApplyProfile(String yaml) throws Exception;
+
     /** Looks up _pixiu._tcp and maybe writes the one subscription slot. */
     void syncPixiuSubscription(int trigger, Runnable done);
 

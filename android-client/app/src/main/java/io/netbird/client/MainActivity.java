@@ -786,6 +786,14 @@ public class MainActivity extends AppCompatActivity implements ServiceAccessor, 
     }
 
     @Override
+    public String pixiuApplyProfile(String yaml) throws Exception {
+        if (mBinder == null) {
+            throw new Exception("VPN service not connected");
+        }
+        return mBinder.pixiuApplyProfile(yaml);
+    }
+
+    @Override
     public void syncPixiuSubscription(int trigger, Runnable done) {
         if (mBinder == null) {
             if (done != null) {

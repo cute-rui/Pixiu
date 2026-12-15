@@ -459,6 +459,10 @@ public class VPNService extends android.net.VpnService {
             return engineRunner.pixiuUpdateSubscription(url);
         }
 
+        public String pixiuApplyProfile(String yaml) throws Exception {
+            return engineRunner.pixiuApplyProfile(yaml);
+        }
+
         public void syncPixiuSubscription(int trigger, Runnable done) {
             VPNService.this.syncPixiuSubscription(trigger, done);
         }

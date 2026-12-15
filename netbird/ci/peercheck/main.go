@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -36,91 +37,129 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	count, found, err := check(ctx, mgmtURL, setupKey)
+	count, found, addr, key, err := check(ctx, mgmtURL, setupKey)
 	if err != nil {
 		os.Stderr.WriteString("peer check failed\n")
 		os.Exit(1)
+	}
+	if path := os.Getenv("NB_MATERIAL_OUT"); path != "" {
+		body := "key=" + key.String() + "\naddr=" + addr + "\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			os.Stderr.WriteString("could not write peer material\n")
+			os.Exit(1)
+		}
 	}
 	presence := "absent"
 	if found {
 		presence = "present"
 	}
 	os.Stdout.WriteString("peers=" + itoa(count) + "\nsjc=" + presence + "\n")
+	if found && addr != "" {
+		os.Stdout.WriteString("sjc_addr=" + addr + "\n")
+	}
 	if !found {
 		os.Exit(1)
 	}
 }
 
-func check(ctx context.Context, mgmtURL, setupKey string) (int, bool, error) {
+func check(ctx context.Context, mgmtURL, setupKey string) (int, bool, string, wgtypes.Key, error) {
 	host, tlsOn, err := managementHost(mgmtURL)
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", wgtypes.Key{}, err
 	}
 	key := stableKey(setupKey)
 	client, err := mgm.NewClient(ctx, host, key, tlsOn)
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", key, err
 	}
 	defer client.Close()
 
 	info := &system.Info{Hostname: "pixiu-ci", GoOS: "linux", OS: "linux", Platform: "linux"}
 	if _, err = client.Login(info, nil, nil); err != nil {
 		if s, ok := gstatus.FromError(err); !ok || s.Code() != codes.PermissionDenied {
-			return 0, false, err
+			return 0, false, "", key, err
 		}
 		if _, err = client.Register(setupKey, "", info, nil, nil); err != nil {
-			return 0, false, err
+			return 0, false, "", key, err
 		}
 	}
 
-	labels := map[string]struct{}{}
+	addrs := map[string]string{}
 	syncCtx, syncCancel := context.WithCancel(ctx)
 	defer syncCancel()
 	err = client.Sync(syncCtx, func(context.Context) *system.Info { return info }, func(msg *proto.SyncResponse) error {
-		collectLabels(msg, labels)
+		collectPeers(msg, addrs)
 		syncCancel()
 		return nil
 	})
 	if err != nil && syncCtx.Err() == nil && ctx.Err() == nil {
-		return 0, false, err
+		return 0, false, "", key, err
 	}
-	if len(labels) == 0 && err != nil {
-		return 0, false, err
+	if len(addrs) == 0 && err != nil {
+		return 0, false, "", key, err
 	}
-	_, found := labels["sjc"]
-	return len(labels), found, nil
+	addr, found := addrs["sjc"]
+	return len(addrs), found, addr, key, nil
 }
 
-func collectLabels(msg *proto.SyncResponse, labels map[string]struct{}) {
+func collectPeers(msg *proto.SyncResponse, addrs map[string]string) {
 	if msg == nil {
 		return
 	}
 	if nm := msg.GetNetworkMap(); nm != nil {
 		for _, peer := range nm.GetRemotePeers() {
-			addLabel(labels, peer.GetFqdn())
+			remember(addrs, peer.GetFqdn(), overlayIP(peer.GetAllowedIps()))
 		}
 		for _, peer := range nm.GetOfflinePeers() {
-			addLabel(labels, peer.GetFqdn())
+			remember(addrs, peer.GetFqdn(), overlayIP(peer.GetAllowedIps()))
 		}
 	}
 	if env := msg.GetNetworkMapEnvelope(); env != nil {
 		if full := env.GetFull(); full != nil {
 			for _, peer := range full.GetPeers() {
-				addLabel(labels, peer.GetDnsLabel())
+				remember(addrs, peer.GetDnsLabel(), net.IP(peer.GetIp()).String())
 			}
 		}
 	}
 }
 
-func addLabel(labels map[string]struct{}, name string) {
+func overlayIP(cidrs []string) string {
+	for _, cidr := range cidrs {
+		host := cidr
+		if i := strings.IndexByte(host, '/'); i >= 0 {
+			host = host[:i]
+		}
+		if isOverlay(host) {
+			return host
+		}
+	}
+	return ""
+}
+
+func isOverlay(ip string) bool {
+	parsed := net.ParseIP(ip).To4()
+	if parsed == nil {
+		return false
+	}
+	return parsed[0] == 100 && parsed[1] >= 64 && parsed[1] <= 127
+}
+
+func remember(addrs map[string]string, name, ip string) {
+	label := firstLabel(name)
+	if label == "" || label == "pixiu-ci" || !isOverlay(ip) {
+		return
+	}
+	if _, ok := addrs[label]; !ok {
+		addrs[label] = ip
+	}
+}
+
+func firstLabel(name string) string {
 	label := strings.ToLower(strings.TrimSpace(name))
 	if i := strings.IndexByte(label, '.'); i >= 0 {
 		label = label[:i]
 	}
-	if label == "" || label == "pixiu-ci" {
-		return
-	}
-	labels[label] = struct{}{}
+	return label
 }
 
 // stableKey is one WireGuard identity for every CI run, derived from the

@@ -13,19 +13,20 @@ func TestStableKeyIsStable(t *testing.T) {
 	}
 }
 
-func TestAddLabelMatchesSJC(t *testing.T) {
-	labels := map[string]struct{}{}
-	addLabel(labels, "sjc.netbird.local")
-	addLabel(labels, "pixiu-ci.netbird.local")
-	addLabel(labels, "")
-	if _, ok := labels["sjc"]; !ok {
-		t.Fatal("sjc label missing")
+func TestRememberKeepsSJCOverlay(t *testing.T) {
+	addrs := map[string]string{}
+	remember(addrs, "sjc.netbird.local", "100.64.8.8")
+	remember(addrs, "pixiu-ci.netbird.local", "100.64.0.2")
+	remember(addrs, "sjc.netbird.local", "1.2.3.4")
+	remember(addrs, "", "100.64.0.3")
+	if addrs["sjc"] != "100.64.8.8" {
+		t.Fatalf("sjc = %q", addrs["sjc"])
 	}
-	if _, ok := labels["pixiu-ci"]; ok {
+	if _, ok := addrs["pixiu-ci"]; ok {
 		t.Fatal("the CI peer must not be counted")
 	}
-	if len(labels) != 1 {
-		t.Fatalf("count = %d", len(labels))
+	if len(addrs) != 1 {
+		t.Fatalf("count = %d", len(addrs))
 	}
 }
 

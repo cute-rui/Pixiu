@@ -1,0 +1,57 @@
+name: android-ss
+
+# Emulator check that the stable pixiu-ci peer can use the sjc Shadowsocks exit.
+# Not part of prerelease. Shares the peer-count lock so the two jobs cannot
+# hold that WireGuard key at the same time.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: netbird-peer-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  exit:
+    name: exit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: netbird/go.mod
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: install sdk
+        run: sdkmanager --install "ndk;23.1.7779620" "platforms;android-34" "build-tools;34.0.0"
+      - name: prepare profile
+        env:
+          NB_SETUP_KEY: ${{ secrets.NETBIRD_SETUP_KEY }}
+          NB_MGMT_URL: ${{ secrets.NETBIRD_MANAGEMENT_URL }}
+          NB_SS_PASSWORD: ${{ secrets.NETBIRD_SS_PASSWORD }}
+          GOPROXY: https://proxy.golang.org,direct
+        run: bash .github/scripts/prepare-sjc-profile.sh
+      - name: bind
+        working-directory: android-client
+        env:
+          GOPROXY: https://proxy.golang.org,direct
+        run: |
+          chmod +x ./gradlew ./build-android-lib.sh
+          ./build-android-lib.sh
+      - name: emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: bash .github/scripts/android-ss-emulator.sh
