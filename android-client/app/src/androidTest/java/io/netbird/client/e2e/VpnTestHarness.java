@@ -120,8 +120,10 @@ final class VpnTestHarness {
                 Until.hasObject(By.res(LoginFlow.PACKAGE, "text_connection_status")
                         .text("Connected")),
                 timeoutSec * 1000L);
+        UiObject2 statusView = device.findObject(By.res(LoginFlow.PACKAGE, "text_connection_status"));
+        String shown = statusView == null ? "missing" : String.valueOf(statusView.getText());
         Log.i(TAG, connected ? "Status shows Connected"
-                : "Status did not reach Connected within " + timeoutSec + "s");
+                : "Status did not reach Connected within " + timeoutSec + "s (" + shown + ")");
         return connected;
     }
 

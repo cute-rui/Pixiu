@@ -15,7 +15,9 @@ set +e
 code=$?
 set -e
 
-adb logcat -d -s SjcExit:I | tee "${RUNNER_TEMP}/sjc-exit-logcat.txt"
+adb logcat -d -s SjcExit:I NBVpnHarness:I EngineRunner:D EngineRunner:W EngineRunner:E \
+  | sed -E 's#https?://[^ ]+#<url>#g' \
+  | tee "${RUNNER_TEMP}/sjc-exit-logcat.txt"
 if [ "$code" -ne 0 ]; then
   exit "$code"
 fi

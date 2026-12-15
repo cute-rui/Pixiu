@@ -19,6 +19,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -93,10 +94,26 @@ public class SjcExitTest {
     }
 
     private static void writeProfile(String url, String key) throws Exception {
+        // net/url.URL is stored as its struct, not as a string. A string value
+        // makes the client reject the whole file and never connect.
+        URI uri = URI.create(url);
+        String host = uri.getHost() == null ? "" : uri.getHost();
+        if (uri.getPort() >= 0) {
+            host = host + ":" + uri.getPort();
+        }
+        JSONObject management = new JSONObject();
+        management.put("Scheme", uri.getScheme() == null ? "" : uri.getScheme());
+        management.put("Host", host);
+        management.put("Path", uri.getRawPath() == null ? "" : uri.getRawPath());
+        management.put("RawQuery", uri.getRawQuery() == null ? "" : uri.getRawQuery());
+        management.put("Fragment", uri.getRawFragment() == null ? "" : uri.getRawFragment());
+        management.put("ForceQuery", false);
+        management.put("OmitHost", false);
+
         JSONObject doc = new JSONObject();
         doc.put("Name", "pixiu-ci");
         doc.put("PrivateKey", key);
-        doc.put("ManagementURL", url);
+        doc.put("ManagementURL", management);
         doc.put("WgIface", "wt0");
         File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
         File out = new File(dir, "netbird.cfg");

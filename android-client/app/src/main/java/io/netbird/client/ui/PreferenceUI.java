@@ -14,6 +14,6 @@ public class PreferenceUI {
 
     public static void setFirstLaunchDone(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit().putBoolean(FIRST_LAUNCH_KEY, false).apply();
+        prefs.edit().putBoolean(FIRST_LAUNCH_KEY, false).commit();
     }
 }
