@@ -1,0 +1,41 @@
+name: netbird-peer
+
+# Counts peers visible to one stable CI peer and fails when none is named sjc.
+# The management address and setup key stay in Actions secrets and are not printed.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/netbird-peer.yml
+      - netbird/ci/peercheck/**
+
+concurrency:
+  group: netbird-peer-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    name: count
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: netbird/go.mod
+      - name: count peers
+        env:
+          NB_SETUP_KEY: ${{ secrets.NETBIRD_SETUP_KEY }}
+          NB_MGMT_URL: ${{ secrets.NETBIRD_MANAGEMENT_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NB_SETUP_KEY}" ] || [ -z "${NB_MGMT_URL}" ]; then
+            echo "missing management credentials" >&2
+            exit 1
+          fi
+          cd netbird
+          go run ./ci/peercheck
