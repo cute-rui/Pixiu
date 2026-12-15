@@ -7,7 +7,13 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root/android-client"
 chmod +x ./gradlew
+adb wait-for-device
+adb shell settings put global private_dns_mode off >/dev/null || true
 adb logcat -G 16M >/dev/null || true
+# The guest DNS proxy often never answers; 8.8.8.8 is set on the emulator
+# command line. Fail here if the guest still has no network.
+adb shell ping -c 1 -W 10 8.8.8.8
+adb shell ping -c 1 -W 10 dns.google
 
 set +e
 ./gradlew :app:connectedDebugAndroidTest --no-daemon \
