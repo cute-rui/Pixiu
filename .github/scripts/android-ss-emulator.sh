@@ -11,14 +11,16 @@ adb wait-for-device
 adb install -r -t -g "${apk_dir}/debug/app-debug.apk"
 adb install -r -t "${apk_dir}/androidTest/debug/app-debug-androidTest.apk"
 
-adb root
-adb wait-for-device
-
-owner=$(adb shell stat -c '%u:%g' "/data/data/${pkg}" | tr -d '\r')
-adb shell mkdir -p "$files"
-adb push "${RUNNER_TEMP}/device-material" /data/local/tmp/pixiu-material >/dev/null
-adb push "${RUNNER_TEMP}/sjc-profile.yaml" /data/local/tmp/pixiu-profile >/dev/null
-adb shell "cp /data/local/tmp/pixiu-material ${files}/pixiu-material && cp /data/local/tmp/pixiu-profile ${files}/pixiu-profile && chown ${owner} ${files}/pixiu-material ${files}/pixiu-profile && chmod 600 ${files}/pixiu-material ${files}/pixiu-profile && rm -f /data/local/tmp/pixiu-material /data/local/tmp/pixiu-profile"
+# The app creates the files, so they keep the app data SELinux type.
+# A root copy into /data/data is denied to the process that later reads them.
+install_private() {
+  local src="$1" name="$2"
+  adb push "$src" "/data/local/tmp/${name}" >/dev/null
+  adb shell "base64 '/data/local/tmp/${name}' | run-as '${pkg}' sh -c 'mkdir -p files && base64 -d > files/${name} && chmod 600 files/${name}'"
+  adb shell rm -f "/data/local/tmp/${name}"
+}
+install_private "${RUNNER_TEMP}/device-material" pixiu-material
+install_private "${RUNNER_TEMP}/sjc-profile.yaml" pixiu-profile
 
 out="${RUNNER_TEMP}/instrument.txt"
 adb shell am instrument -w -r \
