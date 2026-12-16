@@ -39,6 +39,7 @@ import static org.junit.Assert.fail;
 public class SjcExitTest {
 
     private static final String TAG = "SjcExit";
+    private static String lastProbeKind = "none";
 
     @Test
     public void selectedNodeCarriesProbe() throws Exception {
@@ -66,10 +67,26 @@ public class SjcExitTest {
         // Selecting once in that window leaves the probe on the local network.
         selectWhenReady(activity);
         note("node=sjc");
+        note(shellResolve(harness));
+        note(mihomoHook(activity));
 
         String after = probeFor(token, 90);
+        if (!after.contains(token)) {
+            note("probe-after=absent " + lastProbeKind + " " + shellResolve(harness));
+        }
         assertTrue(after.contains(token));
         note("probe-after=present token=" + token);
+    }
+
+    private static String shellResolve(VpnTestHarness harness) {
+        String out = harness.shell("ping -c 1 -W 3 probe.pixiu.test");
+        if (out.contains("unknown host") || out.contains("Unknown host")) {
+            return "shell-resolve=no";
+        }
+        if (out.contains("PING")) {
+            return "shell-resolve=yes";
+        }
+        return "shell-resolve=other";
     }
 
     private static void note(String line) {
@@ -173,8 +190,10 @@ public class SjcExitTest {
                     buf.write(tmp, 0, n);
                 }
             }
+            lastProbeKind = "http-" + conn.getResponseCode();
             return buf.toString(StandardCharsets.UTF_8.name());
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastProbeKind = e.getClass().getSimpleName();
             return "";
         } finally {
             if (conn != null) {
