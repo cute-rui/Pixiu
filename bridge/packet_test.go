@@ -33,6 +33,15 @@ func (c *capture) count() int {
 	return len(c.packets)
 }
 
+func (c *capture) first() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.packets) == 0 {
+		return nil
+	}
+	return append([]byte(nil), c.packets[0]...)
+}
+
 // tcpSyn is an IPv4 SYN with the checksums left at zero, which is what
 // Android's VpnService TUN presents when checksum offload is on.
 func tcpSyn() []byte {
@@ -64,13 +73,26 @@ func TestOffloadedTCPSynIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Second)
+	var pkt []byte
 	for time.Now().Before(deadline) {
-		if back.count() > 0 {
-			return
+		pkt = back.first()
+		if pkt != nil {
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("tun packet with offloaded checksums was dropped")
+	if pkt == nil {
+		t.Fatal("tun packet with offloaded checksums was dropped")
+	}
+	// The stack rewrites the SYN onto its own listener. A zero checksum must
+	// not survive that rewrite, or the kernel drops the packet.
+	gateway := cmfaGateway().Addr().As4()
+	if len(pkt) < 40 || !bytes.Equal(pkt[16:20], gateway[:]) {
+		t.Fatalf("rewritten SYN was not aimed at the stack listener")
+	}
+	if !ipv4HeaderOK(pkt) || !transportOK(pkt) {
+		t.Fatal("rewritten SYN checksum is not valid")
+	}
 }
 
 // TestProbeHostDNSIsAnswered drives the phone path: the return writer is
@@ -132,6 +154,9 @@ func (c *capture) dnsReply(src netip.Addr, record []byte) []byte {
 			continue
 		}
 		if bytes.Contains(pkt[28:], record) {
+			if !ipv4HeaderOK(pkt) || !transportOK(pkt) {
+				return nil
+			}
 			return pkt
 		}
 	}
@@ -170,4 +195,43 @@ func dnsQuery(dst netip.Addr) []byte {
 	binary.BigEndian.PutUint16(pkt[24:26], uint16(udpLen))
 	copy(pkt[28:], msg)
 	return pkt
+}
+
+func ipv4HeaderOK(pkt []byte) bool {
+	if len(pkt) < 20 || pkt[0]>>4 != 4 {
+		return false
+	}
+	ihl := int(pkt[0]&0x0f) * 4
+	if ihl < 20 || len(pkt) < ihl {
+		return false
+	}
+	return onesSum(pkt[:ihl]) == 0xffff
+}
+
+func transportOK(pkt []byte) bool {
+	ihl := int(pkt[0]&0x0f) * 4
+	total := int(binary.BigEndian.Uint16(pkt[2:4]))
+	if total < ihl || total > len(pkt) {
+		return false
+	}
+	seg := pkt[ihl:total]
+	proto := pkt[9]
+	if proto != 6 && proto != 17 {
+		return false
+	}
+	sum := uint32(proto) + uint32(len(seg))
+	sum += wordSum(pkt[12:20])
+	sum += wordSum(seg)
+	for sum > 0xffff {
+		sum = (sum & 0xffff) + (sum >> 16)
+	}
+	return sum == 0xffff
+}
+
+func onesSum(b []byte) uint32 {
+	sum := wordSum(b)
+	for sum > 0xffff {
+		sum = (sum & 0xffff) + (sum >> 16)
+	}
+	return sum
 }

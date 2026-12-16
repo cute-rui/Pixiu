@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -214,6 +215,11 @@ func (t *tunPipe) Write(p []byte) (int, error) {
 		pkt = p[tun.PacketOffset:]
 	}
 	cloned := append([]byte(nil), pkt...)
+	// Android's tun presents checksum 0. The system stack updates that field
+	// incrementally while it rewrites the flow onto the local forwarder, which
+	// leaves a checksum the kernel drops. Recompute from the header so the
+	// forwarded SYN actually reaches the listener.
+	fixOutboundChecksums(cloned)
 	t.mu.Lock()
 	w := t.out
 	t.mu.Unlock()
@@ -324,3 +330,70 @@ func packetDestination(packet []byte) (netip.Addr, bool) {
 }
 
 var errStackDown = errors.New("mihomo stack is not running")
+
+// fixOutboundChecksums fills in the IPv4 header checksum and the TCP or UDP
+// checksum. Packets that already had a correct checksum stay correct.
+func fixOutboundChecksums(pkt []byte) {
+	if len(pkt) < 20 || pkt[0]>>4 != 4 {
+		return
+	}
+	ihl := int(pkt[0]&0x0f) * 4
+	if ihl < 20 || len(pkt) < ihl {
+		return
+	}
+	total := int(binary.BigEndian.Uint16(pkt[2:4]))
+	if total < ihl || total > len(pkt) {
+		total = len(pkt)
+	}
+	pkt[10], pkt[11] = 0, 0
+	binary.BigEndian.PutUint16(pkt[10:12], inetChecksum(pkt[:ihl]))
+
+	frag := binary.BigEndian.Uint16(pkt[6:8]) & 0x1fff
+	if frag != 0 {
+		return
+	}
+	seg := pkt[ihl:total]
+	proto := pkt[9]
+	var csumAt int
+	switch proto {
+	case 6:
+		if len(seg) < 20 {
+			return
+		}
+		csumAt = 16
+	case 17:
+		if len(seg) < 8 {
+			return
+		}
+		csumAt = 6
+	default:
+		return
+	}
+	seg[csumAt], seg[csumAt+1] = 0, 0
+	sum := uint32(proto) + uint32(len(seg))
+	sum += wordSum(pkt[12:20])
+	sum += wordSum(seg)
+	binary.BigEndian.PutUint16(seg[csumAt:], foldChecksum(sum))
+}
+
+func inetChecksum(b []byte) uint16 {
+	return foldChecksum(wordSum(b))
+}
+
+func wordSum(b []byte) uint32 {
+	var sum uint32
+	for i := 0; i+1 < len(b); i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(b[i:]))
+	}
+	if len(b)%2 == 1 {
+		sum += uint32(b[len(b)-1]) << 8
+	}
+	return sum
+}
+
+func foldChecksum(sum uint32) uint16 {
+	for sum > 0xffff {
+		sum = (sum & 0xffff) + (sum >> 16)
+	}
+	return ^uint16(sum)
+}

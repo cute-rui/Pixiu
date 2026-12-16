@@ -247,6 +247,14 @@ public class SjcExitTest {
             lastProbeKind = "shell-http";
         } else if (out.isEmpty()) {
             lastProbeKind = "shell-empty";
+        } else if (out.contains("timed out") || out.contains("Timeout")) {
+            lastProbeKind = "shell-timeout";
+        } else if (out.contains("refused")) {
+            lastProbeKind = "shell-refused";
+        } else if (out.contains("bad address") || out.contains("unknown host") || out.contains("Unknown host")) {
+            lastProbeKind = "shell-nx";
+        } else if (out.contains("not found") || out.contains("applet")) {
+            lastProbeKind = "shell-nc";
         } else {
             lastProbeKind = "shell-other";
         }
