@@ -62,7 +62,9 @@ public class SjcExitTest {
         note("vpn=pixiu-ci");
 
         applyWhenBound(activity, profile);
-        activity.pixiuSelectNode("sjc");
+        // Connected is painted before the engine can publish tunnel routes.
+        // Selecting once in that window leaves the probe on the local network.
+        selectWhenReady(activity);
         note("node=sjc");
 
         String after = probeFor(token, 90);
@@ -90,6 +92,23 @@ public class SjcExitTest {
         }
         if (last != null) {
             fail("profile was not applied");
+        }
+    }
+
+    private static void selectWhenReady(MainActivity activity) throws Exception {
+        long deadline = System.currentTimeMillis() + 20_000;
+        Exception last = null;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                activity.pixiuSelectNode("sjc");
+                last = null;
+            } catch (Exception e) {
+                last = e;
+            }
+            Thread.sleep(1000);
+        }
+        if (last != null) {
+            fail("node was not selected");
         }
     }
 
