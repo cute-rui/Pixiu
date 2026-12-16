@@ -78,6 +78,25 @@ public class SjcExitTest {
         note("probe-after=present token=" + token);
     }
 
+    private static String mihomoHook(MainActivity activity) {
+        String logs = "";
+        try {
+            logs = activity.pixiuLogs();
+        } catch (Exception ignored) {
+            return "mihomo-hook=unread";
+        }
+        if (logs == null) {
+            logs = "";
+        }
+        if (logs.contains("protected")) {
+            return "mihomo-hook=protected";
+        }
+        if (logs.contains("left unbound")) {
+            return "mihomo-hook=unbound";
+        }
+        return "mihomo-hook=none";
+    }
+
     private static String shellResolve(VpnTestHarness harness) {
         String out = harness.shell("ping -c 1 -W 3 probe.pixiu.test");
         if (out.contains("unknown host") || out.contains("Unknown host")) {
