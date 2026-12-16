@@ -289,7 +289,7 @@ public class SjcExitTest {
         if (port) {
             return "dial=seen";
         }
-        String stack = logs.contains("system stack up") ? "stack=up" : "stack=down";
+        String stack = logs.contains("packet stack up") ? "stack=up" : "stack=down";
         String inject = logs.contains("pixiu inject") ? "inject=fail" : "inject=ok";
         String tcp = logs.contains("pixiu divert tcp") ? "tcp-in=yes" : "tcp-in=no";
         String flow = logs.contains("[TCP]") ? "flow=yes" : "flow=no";

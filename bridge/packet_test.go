@@ -84,14 +84,18 @@ func TestOffloadedTCPSynIsAnswered(t *testing.T) {
 	if pkt == nil {
 		t.Fatal("tun packet with offloaded checksums was dropped")
 	}
-	// The stack rewrites the SYN onto its own listener. A zero checksum must
-	// not survive that rewrite, or the kernel drops the packet.
-	gateway := cmfaGateway().Addr().As4()
-	if len(pkt) < 40 || !bytes.Equal(pkt[16:20], gateway[:]) {
-		t.Fatalf("rewritten SYN was not aimed at the stack listener")
+	// The userspace stack answers the client directly. Source is the original
+	// destination, and the checksum has to be valid for the kernel to accept it.
+	client := []byte{10, 0, 0, 2}
+	server := []byte{1, 2, 3, 4}
+	if len(pkt) < 40 || !bytes.Equal(pkt[12:16], server) || !bytes.Equal(pkt[16:20], client) {
+		t.Fatalf("TCP reply was not addressed back to the client")
+	}
+	if pkt[33]&0x12 == 0 {
+		t.Fatal("TCP reply was not a handshake packet")
 	}
 	if !ipv4HeaderOK(pkt) || !transportOK(pkt) {
-		t.Fatal("rewritten SYN checksum is not valid")
+		t.Fatal("TCP reply checksum is not valid")
 	}
 }
 

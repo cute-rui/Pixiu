@@ -66,7 +66,10 @@ func (p *packetStack) start() error {
 		return err
 	}
 	gateway := cmfaGateway()
-	stack, err := tun.NewStack("system", tun.StackOptions{
+	// mips terminates TCP in this process. The system stack instead rewrites the
+	// SYN onto 172.19.0.1 and expects the kernel to hand it to a local socket.
+	// That socket never accepts on Android, so the exit is never dialed.
+	stack, err := tun.NewStack("mips", tun.StackOptions{
 		Context: context.Background(),
 		Tun:     p.pipe,
 		TunOptions: tun.Options{
@@ -86,7 +89,7 @@ func (p *packetStack) start() error {
 		return err
 	}
 	p.stack = stack
-	mlog.Infoln("pixiu system stack up %s", gateway.String())
+	mlog.Infoln("pixiu packet stack up %s", gateway.String())
 	return nil
 }
 
@@ -183,6 +186,9 @@ func (t *tunPipe) writer() io.Writer {
 
 func (t *tunPipe) inject(packet []byte) error {
 	cloned := append([]byte(nil), packet...)
+	// The host sends checksum 0. mips drops those packets, so fill them in
+	// before the stack reads.
+	fixOutboundChecksums(cloned)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
