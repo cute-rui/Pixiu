@@ -3,6 +3,11 @@ package io.netbird.client.e2e;
 import io.netbird.client.MainActivity;
 import io.netbird.client.ui.PreferenceUI;
 
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.util.Log;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -69,6 +74,7 @@ public class SjcExitTest {
         note("node=sjc");
         note(shellResolve(harness));
         note(mihomoHook(activity));
+        note(networkNote(activity));
 
         String after = probeFor(token, 90);
         if (!after.contains(token)) {
@@ -76,6 +82,35 @@ public class SjcExitTest {
         }
         assertTrue(after.contains(token));
         note("probe-after=present token=" + token);
+    }
+
+    private static String networkNote(Context context) {
+        ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        String active = dnsKind(cm, cm.getActiveNetwork());
+        String vpn = "none";
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                vpn = dnsKind(cm, network);
+            }
+        }
+        return "active-dns=" + active + " vpn-dns=" + vpn;
+    }
+
+    private static String dnsKind(ConnectivityManager cm, Network network) {
+        if (network == null) {
+            return "missing";
+        }
+        LinkProperties props = cm.getLinkProperties(network);
+        if (props == null || props.getDnsServers().isEmpty()) {
+            return "empty";
+        }
+        for (java.net.InetAddress address : props.getDnsServers()) {
+            if ("172.19.0.2".equals(address.getHostAddress())) {
+                return "mihomo";
+            }
+        }
+        return "other";
     }
 
     private static String mihomoHook(MainActivity activity) {
