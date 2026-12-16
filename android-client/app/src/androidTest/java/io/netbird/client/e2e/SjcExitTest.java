@@ -77,6 +77,7 @@ public class SjcExitTest {
         String after = probeFor(harness, token, 90);
         if (!after.contains(token)) {
             note("probe-after=absent " + lastProbeKind + " " + shellResolve(harness) + " " + exitDial(activity));
+            note(shellText(after));
         }
         assertTrue(after.contains(token));
         note("probe-after=present token=" + token);
@@ -242,7 +243,7 @@ public class SjcExitTest {
         String out = harness.shell(
                 "printf 'GET /anything/" + token
                         + " HTTP/1.0\\r\\nHost: probe.pixiu.test\\r\\nConnection: close\\r\\n\\r\\n'"
-                        + " | toybox nc -w 8 probe.pixiu.test 80");
+                        + " | toybox nc -w 8 probe.pixiu.test 80 2>&1");
         if (out.contains("HTTP/")) {
             lastProbeKind = "shell-http";
         } else if (out.isEmpty()) {
@@ -289,7 +290,22 @@ public class SjcExitTest {
         if (port) {
             return "dial=seen";
         }
-        return "dial=unseen";
+        String stack = logs.contains("system stack up") ? "stack=up" : "stack=down";
+        String inject = logs.contains("pixiu inject") ? "inject=fail" : "inject=ok";
+        return "dial=unseen " + stack + " " + inject;
+    }
+
+    // Letters only, so an address or a credential cannot ride along in the note.
+    private static String shellText(String out) {
+        String safe = out.replaceAll("[^A-Za-z ]", " ").replaceAll(" +", " ").trim();
+        safe = safe.replace("password", "").replace("Password", "");
+        if (safe.length() > 80) {
+            safe = safe.substring(0, 80);
+        }
+        if (safe.isEmpty()) {
+            return "shell-text=empty";
+        }
+        return "shell-text=" + safe;
     }
 
     private static String asset(String name) {
