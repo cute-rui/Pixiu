@@ -304,6 +304,9 @@ public class SjcExitTest {
 
     private static String flowNote(String logs) {
         String flow = logs.contains("[TCP]") ? "flow=yes" : "flow=no";
+        String http = (logs.contains(":80 ") || logs.contains(":80\n")) ? "http=yes" : "http=no";
+        String via = logs.contains("using sjc") ? "via=sjc" : "via=other";
+        flow = flow + " " + http + " " + via;
         String err = "err=none";
         if (logs.contains("i/o timeout")) {
             err = "err=timeout";
