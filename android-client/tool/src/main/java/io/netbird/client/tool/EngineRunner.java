@@ -550,6 +550,9 @@ class EngineRunner {
         IFace.setMihomoDefaultRoute(true);
         IFace.awaitMihomoRouteRefresh();
         goClient.pixiuSelectNode(name);
+        // The rebuild above drops the packet listener. A repeat select does
+        // not start it again, so reopen the stack on the tun that exists now.
+        pixiuRestack();
         publishPixiuExcludes();
     }
 
