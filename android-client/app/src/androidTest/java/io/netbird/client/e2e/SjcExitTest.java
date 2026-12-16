@@ -98,9 +98,11 @@ public class SjcExitTest {
         // makes the client reject the whole file and never connect.
         URI uri = URI.create(url);
         String host = uri.getHost() == null ? "" : uri.getHost();
-        if (uri.getPort() >= 0) {
-            host = host + ":" + uri.getPort();
+        int port = uri.getPort();
+        if (port < 0) {
+            port = "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
         }
+        host = host + ":" + port;
         JSONObject management = new JSONObject();
         management.put("Scheme", uri.getScheme() == null ? "" : uri.getScheme());
         management.put("Host", host);

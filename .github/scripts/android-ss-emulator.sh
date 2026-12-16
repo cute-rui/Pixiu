@@ -53,6 +53,31 @@ printf '%s\n' "$lookup" | grep -q 'PING ' || {
   exit 1
 }
 echo "guest resolver ready"
+# Confirm the management host itself, without printing it. The dial uses that
+# host and the scheme's default port when the URL omits one.
+mgmt_ep=$(python3 - <<'PY'
+import os, re, urllib.parse
+path = os.environ["RUNNER_TEMP"] + "/device-material"
+url = ""
+for line in open(path):
+    if line.startswith("url="):
+        url = line[4:].strip()
+        break
+u = urllib.parse.urlparse(url)
+host = u.hostname or ""
+port = u.port or (443 if u.scheme == "https" else 80)
+if not re.fullmatch(r"[A-Za-z0-9.-]+", host) or not (1 <= port <= 65535):
+    raise SystemExit(2)
+print(f"{host} {port}")
+PY
+) || { echo "management endpoint unreadable"; exit 1; }
+mgmt_host=${mgmt_ep%% *}
+mgmt_port=${mgmt_ep##* }
+if adb shell "toybox nc -w 8 ${mgmt_host} ${mgmt_port} </dev/null" >/dev/null 2>&1; then
+  echo "management tcp ready"
+else
+  echo "management tcp failed"
+fi
 
 set +e
 ./gradlew :app:connectedDebugAndroidTest --no-daemon \
