@@ -23,9 +23,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -60,7 +58,7 @@ public class SjcExitTest {
         harness.grantVpnConsent();
 
         String token = UUID.randomUUID().toString().replace("-", "");
-        String before = probe(token);
+        String before = probe(harness, token);
         assertFalse(before.contains(token));
         note("probe-before=absent");
 
@@ -76,9 +74,9 @@ public class SjcExitTest {
         note(mihomoHook(activity));
         note(networkNote(activity));
 
-        String after = probeFor(token, 90);
+        String after = probeFor(harness, token, 90);
         if (!after.contains(token)) {
-            note("probe-after=absent " + lastProbeKind + " " + shellResolve(harness));
+            note("probe-after=absent " + lastProbeKind + " " + shellResolve(harness) + " " + exitDial(activity));
         }
         assertTrue(after.contains(token));
         note("probe-after=present token=" + token);
@@ -224,11 +222,11 @@ public class SjcExitTest {
         }
     }
 
-    private static String probeFor(String token, int seconds) throws InterruptedException {
+    private static String probeFor(VpnTestHarness harness, String token, int seconds) throws InterruptedException {
         long deadline = System.currentTimeMillis() + seconds * 1000L;
         String body = "";
         while (System.currentTimeMillis() < deadline) {
-            body = probe(token);
+            body = probe(harness, token);
             if (body.contains(token)) {
                 return body;
             }
@@ -237,33 +235,53 @@ public class SjcExitTest {
         return body;
     }
 
-    private static String probe(String token) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL("http://probe.pixiu.test/anything/" + token);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
-            conn.setInstanceFollowRedirects(false);
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            try (java.io.InputStream in = conn.getResponseCode() >= 400 && conn.getErrorStream() != null
-                    ? conn.getErrorStream() : conn.getInputStream()) {
-                byte[] tmp = new byte[1024];
-                int n;
-                while ((n = in.read(tmp)) >= 0) {
-                    buf.write(tmp, 0, n);
-                }
-            }
-            lastProbeKind = "http-" + conn.getResponseCode();
-            return buf.toString(StandardCharsets.UTF_8.name());
-        } catch (Exception e) {
-            lastProbeKind = e.getClass().getSimpleName();
-            return "";
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+    // The VPN owner is left out of its own tunnel, so a request from this
+    // process never shows that the exit carried it. The shell is another uid
+    // and is routed through the tun.
+    private static String probe(VpnTestHarness harness, String token) {
+        String out = harness.shell(
+                "printf 'GET /anything/" + token
+                        + " HTTP/1.0\\r\\nHost: probe.pixiu.test\\r\\nConnection: close\\r\\n\\r\\n'"
+                        + " | toybox nc -w 8 probe.pixiu.test 80");
+        if (out.contains("HTTP/")) {
+            lastProbeKind = "shell-http";
+        } else if (out.isEmpty()) {
+            lastProbeKind = "shell-empty";
+        } else {
+            lastProbeKind = "shell-other";
         }
+        return out;
+    }
+
+    // Classifies the shadowsocks dial without printing the log line, which
+    // contains the peer address.
+    private static String exitDial(MainActivity activity) {
+        String logs = "";
+        try {
+            logs = activity.pixiuLogs();
+        } catch (Exception ignored) {
+            return "dial=unread";
+        }
+        if (logs == null) {
+            logs = "";
+        }
+        boolean port = logs.contains(":8388");
+        if (port && logs.contains("stay in tunnel")) {
+            return "dial=stay";
+        }
+        if (port && logs.contains("protected")) {
+            return "dial=protected";
+        }
+        if (logs.contains("i/o timeout")) {
+            return "dial=timeout";
+        }
+        if (logs.contains("connection refused")) {
+            return "dial=refused";
+        }
+        if (port) {
+            return "dial=seen";
+        }
+        return "dial=unseen";
     }
 
     private static String asset(String name) {
