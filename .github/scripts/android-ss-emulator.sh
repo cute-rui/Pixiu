@@ -19,6 +19,17 @@ if ! adb shell ip route | tr -d '\r' | grep -q '^default'; then
 fi
 echo "guest routes:"
 adb shell ip route
+# The Android library is built with cgo off, so the dialer reads
+# /etc/resolv.conf and otherwise sits on 127.0.0.1 until the deadline.
+adb remount >/dev/null 2>&1 || true
+adb shell "printf 'nameserver 8.8.8.8\nnameserver 8.8.4.4\n' > /etc/resolv.conf"
+adb shell chmod 644 /etc/resolv.conf
+echo "guest resolv.conf:"
+adb shell cat /etc/resolv.conf
+ids=$(adb shell dumpsys connectivity | tr -d '\r' | grep -oE 'network\{[0-9]+\}' | grep -oE '[0-9]+' | sort -u)
+for id in $ids; do
+  adb shell ndc resolver setnetdns "$id" localdomain 8.8.8.8 8.8.4.4 || true
+done
 ready=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   if adb shell "toybox nc -w 5 1.1.1.1 443 </dev/null"; then
