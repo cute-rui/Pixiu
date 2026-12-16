@@ -43,7 +43,6 @@ public class SjcExitTest {
 
     private static final String TAG = "SjcExit";
     private static String lastProbeKind = "none";
-    private static boolean appletsNoted;
 
     @Test
     public void selectedNodeCarriesProbe() throws Exception {
@@ -243,15 +242,14 @@ public class SjcExitTest {
     // and is routed through the tun.
     private static String probe(VpnTestHarness harness, String token) {
         // executeShellCommand splits on whitespace and does not start a shell.
-        // wget is one program, so the request does not need a pipe.
-        if (!appletsNoted) {
-            appletsNoted = true;
-            String applets = harness.shell("toybox");
-            note("wget=" + (applets.contains("wget") ? "yes" : "no")
-                    + " nc=" + (applets.contains("nc") ? "yes" : "no"));
-        }
-        String out = harness.shell(
-                "toybox wget -O - -T 8 http://probe.pixiu.test/anything/" + token);
+        // nc is present and wget is not. One sh -c argument holds the pipeline;
+        // ${sp} is a single space so the source itself has no whitespace.
+        String script = "sp=${IFS%\"${IFS#?}\"};"
+                + "printf${sp}'GET\\040/anything/" + token
+                + "\\040HTTP/1.0\\r\\nHost:probe.pixiu.test\\r\\nConnection:close\\r\\n\\r\\n'"
+                + "|toybox${sp}nc${sp}-w${sp}8${sp}probe.pixiu.test${sp}80;"
+                + "echo${sp}EXIT:$?";
+        String out = harness.shell("sh -c " + script);
         if (out.contains("HTTP/")) {
             lastProbeKind = "shell-http";
         } else if (out.isEmpty()) {
