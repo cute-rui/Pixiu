@@ -135,7 +135,11 @@ public class SjcExitTest {
         } else if (logs.contains("pixiu divert")) {
             divert = "yes";
         }
-        return "mihomo-hook=" + hook + " divert=" + divert;
+        String dns = "no";
+        if (logs.contains("pixiu divert 172.19.0.2")) {
+            dns = "yes";
+        }
+        return "mihomo-hook=" + hook + " divert=" + divert + " dns-divert=" + dns;
     }
 
     private static String shellResolve(VpnTestHarness harness) {

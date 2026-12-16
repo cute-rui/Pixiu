@@ -32,11 +32,17 @@ type packetStack struct {
 	mu    sync.Mutex
 	pipe  *tunPipe
 	stack tun.Stack
+	// back is where generated packets re-enter the tun. It has to outlive the
+	// pipe: Apply and Restack close the pipe, and Android restacks after every
+	// select. A writer stored only on the pipe is gone, so the DNS answer is
+	// built and then discarded.
+	back io.Writer
 }
 
 func (p *packetStack) setReturn(w io.Writer) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.back = w
 	if p.pipe == nil {
 		p.pipe = newTunPipe()
 	}
@@ -49,13 +55,11 @@ func (p *packetStack) start() error {
 	if p.stack != nil {
 		return nil
 	}
-	var out io.Writer
 	if p.pipe != nil {
-		out = p.pipe.writer()
 		p.pipe.Close()
 	}
 	p.pipe = newTunPipe()
-	p.pipe.setOut(out)
+	p.pipe.setOut(p.back)
 	handler, err := newCMFAHandler()
 	if err != nil {
 		return err
@@ -122,11 +126,24 @@ func newCMFAHandler() (*sing_tun.ListenerHandler, error) {
 	gateway := cmfaGateway()
 	return &sing_tun.ListenerHandler{
 		ListenerHandler: base,
-		DnsAddrPorts: []netip.AddrPort{
-			netip.AddrPortFrom(gateway.Addr().Next(), 53),
-		},
-		Inet4Address: []netip.Prefix{gateway},
+		DnsAddrPorts:    dnsPortals(gateway),
+		Inet4Address:    []netip.Prefix{gateway},
 	}, nil
+}
+
+// dnsPortals is the address Android writes DNS to. That is DNSAddress, the
+// next address after 172.19.0.1/30. The test prefix binds 127.0.0.1/30 so the
+// stack can listen, and its next address is loopback, which the system stack
+// drops before hijack. The phone still sends queries to DNSAddress, so that
+// portal stays on the list.
+func dnsPortals(gateway netip.Prefix) []netip.AddrPort {
+	portal := netip.MustParseAddr(DNSAddress)
+	ports := []netip.AddrPort{netip.AddrPortFrom(portal, 53)}
+	next := gateway.Addr().Next()
+	if next.IsValid() && next != portal {
+		ports = append(ports, netip.AddrPortFrom(next, 53))
+	}
+	return ports
 }
 
 // cmfaGateway is 172.19.0.1/30, matching Clash Meta for Android.
