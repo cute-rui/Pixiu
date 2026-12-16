@@ -38,9 +38,17 @@ fi
 echo "guest network ready"
 # The Android library is built with cgo off, so the dialer reads
 # /etc/resolv.conf and otherwise sits on 127.0.0.1 until the deadline.
-adb remount >/dev/null 2>&1 || true
-adb shell "printf 'nameserver 8.8.8.8\nnameserver 8.8.4.4\n' > /etc/resolv.conf"
-adb shell chmod 644 /etc/resolv.conf
+# /system is read-only until it is remounted.
+write_resolv() {
+  adb shell "printf 'nameserver 8.8.8.8\nnameserver 8.8.4.4\n' > /etc/resolv.conf" \
+    && adb shell chmod 644 /etc/resolv.conf
+}
+adb remount || true
+if ! write_resolv; then
+  adb shell mount -o rw,remount / || true
+  adb shell mount -o rw,remount /system || true
+  write_resolv
+fi
 echo "guest resolv.conf:"
 adb shell cat /etc/resolv.conf
 ids=$(adb shell dumpsys connectivity | tr -d '\r' | grep -oE 'network\{[0-9]+\}' | grep -oE '[0-9]+' | sort -u || true)
