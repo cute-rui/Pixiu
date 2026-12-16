@@ -64,3 +64,29 @@ func TestRuleProfileIsAcceptedByMihomo(t *testing.T) {
 		t.Fatalf("runtime dropped the exit:\n%s", rt.YAML)
 	}
 }
+
+func TestProbeHostSurvivesRuntimeMerge(t *testing.T) {
+	raw, err := RuleProfile("100.64.8.8", 8388, "rc4-md5", "unit-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, []byte("hosts:\n  probe.pixiu.test: 203.0.113.10\ndns:\n  enable: true\n  enhanced-mode: redir-host\n  nameserver:\n    - 1.1.1.1\n")...)
+	rt, err := ParseSubscription(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := MergeRuntime(rt.YAML, "", nil, OverlayDNS{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(merged), "probe.pixiu.test") || !strings.Contains(string(merged), "203.0.113.10") {
+		t.Fatalf("runtime dropped the probe host:\n%s", merged)
+	}
+	cfg, err := config.Parse(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Hosts == nil || cfg.Hosts.Search("probe.pixiu.test") == nil {
+		t.Fatal("mihomo hosts trie has no probe name")
+	}
+}

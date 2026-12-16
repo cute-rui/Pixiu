@@ -123,13 +123,19 @@ public class SjcExitTest {
         if (logs == null) {
             logs = "";
         }
+        String hook = "none";
         if (logs.contains("protected")) {
-            return "mihomo-hook=protected";
+            hook = "protected";
+        } else if (logs.contains("left unbound")) {
+            hook = "unbound";
         }
-        if (logs.contains("left unbound")) {
-            return "mihomo-hook=unbound";
+        String divert = "unseen";
+        if (logs.contains("divert skipped")) {
+            divert = "skipped";
+        } else if (logs.contains("pixiu divert")) {
+            divert = "yes";
         }
-        return "mihomo-hook=none";
+        return "mihomo-hook=" + hook + " divert=" + divert;
     }
 
     private static String shellResolve(VpnTestHarness harness) {
