@@ -36,25 +36,23 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 echo "guest network ready"
-# The Android library is built with cgo off, so the dialer reads
-# /etc/resolv.conf and otherwise sits on 127.0.0.1 until the deadline.
-# /system is read-only until it is remounted.
-write_resolv() {
-  adb shell "printf 'nameserver 8.8.8.8\nnameserver 8.8.4.4\n' > /etc/resolv.conf" \
-    && adb shell chmod 644 /etc/resolv.conf
-}
-adb remount || true
-if ! write_resolv; then
-  adb shell mount -o rw,remount / || true
-  adb shell mount -o rw,remount /system || true
-  write_resolv
-fi
-echo "guest resolv.conf:"
-adb shell cat /etc/resolv.conf
+# gomobile forces cgo, so the dial uses Android's resolver. The slirp lease
+# often has an address and no nameserver, and the lookup then burns the
+# whole 30s dial deadline. /etc is read-only on this image.
 ids=$(adb shell dumpsys connectivity | tr -d '\r' | grep -oE 'network\{[0-9]+\}' | grep -oE '[0-9]+' | sort -u || true)
+if [ -z "$ids" ]; then
+  ids="0 100 101"
+fi
 for id in $ids; do
   adb shell ndc resolver setnetdns "$id" localdomain 8.8.8.8 8.8.4.4 || true
 done
+lookup=$(adb shell ping -c 1 -W 5 dns.google | tr -d '\r' || true)
+printf '%s\n' "$lookup" | head -2
+printf '%s\n' "$lookup" | grep -q 'PING ' || {
+  echo "guest resolver is not answering"
+  exit 1
+}
+echo "guest resolver ready"
 
 set +e
 ./gradlew :app:connectedDebugAndroidTest --no-daemon \
