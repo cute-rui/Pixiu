@@ -247,7 +247,7 @@ public class SjcExitTest {
         String script = "sp=${IFS%\"${IFS#?}\"};"
                 + "printf${sp}'GET\\040/anything/" + token
                 + "\\040HTTP/1.0\\r\\nHost:probe.pixiu.test\\r\\nConnection:close\\r\\n\\r\\n'"
-                + "|toybox${sp}nc${sp}-w${sp}8${sp}probe.pixiu.test${sp}80;"
+                + "|toybox${sp}nc${sp}-w${sp}20${sp}probe.pixiu.test${sp}80;"
                 + "echo${sp}EXIT:$?";
         String out = harness.shell("sh -c " + script);
         if (out.contains("HTTP/")) {
@@ -282,7 +282,7 @@ public class SjcExitTest {
         }
         boolean port = logs.contains(":8388");
         if (port && logs.contains("stay in tunnel")) {
-            return "dial=stay";
+            return "dial=stay " + flowNote(logs);
         }
         if (port && logs.contains("protected")) {
             return "dial=protected";
@@ -299,8 +299,26 @@ public class SjcExitTest {
         String stack = logs.contains("packet stack up") ? "stack=up" : "stack=down";
         String inject = logs.contains("pixiu inject") ? "inject=fail" : "inject=ok";
         String tcp = logs.contains("pixiu divert tcp") ? "tcp-in=yes" : "tcp-in=no";
+        return "dial=unseen " + stack + " " + inject + " " + tcp + " " + flowNote(logs);
+    }
+
+    private static String flowNote(String logs) {
         String flow = logs.contains("[TCP]") ? "flow=yes" : "flow=no";
-        return "dial=unseen " + stack + " " + inject + " " + tcp + " " + flow;
+        String err = "err=none";
+        if (logs.contains("i/o timeout")) {
+            err = "err=timeout";
+        } else if (logs.contains("connection refused")) {
+            err = "err=refused";
+        } else if (logs.contains("connection reset")) {
+            err = "err=reset";
+        } else if (logs.contains("network is unreachable") || logs.contains("no route")) {
+            err = "err=noroute";
+        } else if (logs.contains("EOF")) {
+            err = "err=eof";
+        } else if (logs.contains("error:")) {
+            err = "err=other";
+        }
+        return flow + " " + err;
     }
 
     // Letters only, so an address or a credential cannot ride along in the note.
