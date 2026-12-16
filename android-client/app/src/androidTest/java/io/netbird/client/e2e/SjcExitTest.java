@@ -78,6 +78,7 @@ public class SjcExitTest {
         if (!after.contains(token)) {
             note("probe-after=absent " + lastProbeKind + " " + shellResolve(harness) + " " + exitDial(activity));
             note(shellText(after));
+            note(shellBytes(after));
         }
         assertTrue(after.contains(token));
         note("probe-after=present token=" + token);
@@ -241,9 +242,7 @@ public class SjcExitTest {
     // and is routed through the tun.
     private static String probe(VpnTestHarness harness, String token) {
         String out = harness.shell(
-                "printf 'GET /anything/" + token
-                        + " HTTP/1.0\\r\\nHost: probe.pixiu.test\\r\\nConnection: close\\r\\n\\r\\n'"
-                        + " | toybox nc -w 8 probe.pixiu.test 80 2>&1");
+                "toybox wget -O - -T 8 http://probe.pixiu.test/anything/" + token + " 2>&1");
         if (out.contains("HTTP/")) {
             lastProbeKind = "shell-http";
         } else if (out.isEmpty()) {
@@ -292,7 +291,9 @@ public class SjcExitTest {
         }
         String stack = logs.contains("system stack up") ? "stack=up" : "stack=down";
         String inject = logs.contains("pixiu inject") ? "inject=fail" : "inject=ok";
-        return "dial=unseen " + stack + " " + inject;
+        String tcp = logs.contains("pixiu divert tcp") ? "tcp-in=yes" : "tcp-in=no";
+        String flow = logs.contains("[TCP]") ? "flow=yes" : "flow=no";
+        return "dial=unseen " + stack + " " + inject + " " + tcp + " " + flow;
     }
 
     // Letters only, so an address or a credential cannot ride along in the note.
@@ -306,6 +307,18 @@ public class SjcExitTest {
             return "shell-text=empty";
         }
         return "shell-text=" + safe;
+    }
+
+    private static String shellBytes(String out) {
+        int n = Math.min(out.length(), 12);
+        StringBuilder codes = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                codes.append('.');
+            }
+            codes.append((int) out.charAt(i));
+        }
+        return "shell-bytes=" + out.length() + ":" + codes;
     }
 
     private static String asset(String name) {

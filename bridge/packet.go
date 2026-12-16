@@ -305,6 +305,43 @@ func noteDivert(packet []byte) {
 		return
 	}
 	noteOnce("divert:"+dst.String(), "pixiu divert "+dst.String())
+	if proto := packetProtocol(packet); proto != "" {
+		noteOnce("divert-proto:"+proto, "pixiu divert "+proto)
+	}
+}
+
+func packetProtocol(packet []byte) string {
+	if len(packet) < 1 {
+		return ""
+	}
+	switch packet[0] >> 4 {
+	case 4:
+		if len(packet) < 20 {
+			return ""
+		}
+		switch packet[9] {
+		case 6:
+			return "tcp"
+		case 17:
+			return "udp"
+		default:
+			return ""
+		}
+	case 6:
+		if len(packet) < 40 {
+			return ""
+		}
+		switch packet[6] {
+		case 6:
+			return "tcp6"
+		case 17:
+			return "udp6"
+		default:
+			return ""
+		}
+	default:
+		return ""
+	}
 }
 
 func packetDestination(packet []byte) (netip.Addr, bool) {
