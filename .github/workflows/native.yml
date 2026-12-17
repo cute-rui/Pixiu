@@ -70,6 +70,10 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      # The NetBird host uses SwiftUI's iOS 26 interfaces at compile time.
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26'
       - uses: actions/setup-go@v5
         with:
           go-version-file: netbird/go.mod
