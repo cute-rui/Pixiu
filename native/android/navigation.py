@@ -23,7 +23,7 @@ def find(label, tap=False):
         except (ET.ParseError, subprocess.CalledProcessError):
             continue
         for node in ui.iter("node"):
-            if label not in (node.get("text"), node.get("content-desc")):
+            if " ".join(label.split()) not in [" ".join(node.get(k,"").split()) for k in ("text","content-desc")]:
                 continue
             if tap:
                 left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
@@ -40,6 +40,9 @@ find("节点", True)
 find("订阅与出口")
 find("分流", True)
 find("上游 DNS")
+find("连接", True)
+find("已刷新")
+find("↓ 0 B    ↑ 0 B")
 find("工具", True)
 find("保存黑名单", True)
 find("黑名单已保存")

@@ -20,6 +20,7 @@ pixiu start
 pixiu status | grep -q running
 pixiu select Pixiu Local
 pixiu connections | grep -q downloadTotal
+python3 cli/traffic.py
 echo 'direct' | pixiu section mode --set
 pixiu section mode | grep -q direct
 echo "Check graceful exit"

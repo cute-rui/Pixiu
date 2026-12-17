@@ -12,7 +12,7 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
-    use anyhow::{bail, ensure};
+    use anyhow::{Context, bail, ensure};
     use pixiu_core::desktop::{Desktop, fetch};
     use std::process::Command;
     let d = Desktop::open()?;
@@ -153,15 +153,26 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             d.api("POST", "/cache/dns/flush", None)?;
             "DNS 缓存已清除".into()
         }
-        "version" | "groups" | "rules" => serde_json::to_string_pretty(&d.api(
-            "GET",
-            match op {
-                "version" => "/version",
-                "groups" => "/proxies",
-                _ => "/rules",
-            },
-            None,
-        )?)?,
+        "memory" => {
+            let stats = d.api("GET", "/connections", None)?;
+            format!(
+                "内存用量    {} B",
+                stats["memory"].as_u64().context("Mihomo 未报告内存用量")?
+            )
+        }
+        "version" | "groups" | "rules" | "rule-providers" | "proxy-providers" => {
+            serde_json::to_string_pretty(&d.api(
+                "GET",
+                match op {
+                    "version" => "/version",
+                    "groups" => "/proxies",
+                    "rule-providers" => "/providers/rules",
+                    "proxy-providers" => "/providers/proxies",
+                    _ => "/rules",
+                },
+                None,
+            )?)?
+        }
         _ => bail!("未知操作"),
     };
     Ok(json!({"output":text,"message":"已完成"}))

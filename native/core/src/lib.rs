@@ -66,7 +66,14 @@ impl Profile {
             serde_yaml::from_str(body).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
         ensure!(v.is_mapping(), "配置需要 YAML 对象");
         v.apply_merge()?;
-        for key in ["dns", "tun"] {
+        for key in [
+            "dns",
+            "tun",
+            "sniffer",
+            "hosts",
+            "rule-providers",
+            "proxy-providers",
+        ] {
             ensure!(v[key].is_null() || v[key].is_mapping(), "{key} 需要对象");
         }
         for key in ["rules", "proxies", "proxy-groups"] {
@@ -84,6 +91,27 @@ impl Profile {
                     n["name"].is_string() && n["type"].is_string(),
                     "节点缺少名称或类型"
                 );
+            }
+        }
+        // Bare subscriptions have no group that can be controlled via
+        // /proxies. Give only those a selector. Never discard existing rules.
+        if let Some(nodes) = v["proxies"].as_sequence().filter(|nodes| !nodes.is_empty()) {
+            if v["proxy-groups"].as_sequence().is_none_or(Vec::is_empty) {
+                let names = nodes
+                    .iter()
+                    .map(|n| n["name"].as_str().unwrap())
+                    .collect::<Vec<_>>();
+                let name = if names.contains(&"Pixiu") {
+                    "Pixiu Select"
+                } else {
+                    "Pixiu"
+                };
+                ensure!(!names.contains(&name), "代理组名称冲突");
+                let group = as_yaml(json!([{"type":"select","name":name,"proxies":names}]));
+                v["proxy-groups"] = group;
+                if v["rules"].as_sequence().is_none_or(Vec::is_empty) {
+                    v["rules"] = as_yaml([format!("MATCH,{name}")]);
+                }
             }
         }
         Ok(Self(v))
@@ -104,7 +132,15 @@ impl Profile {
         let value: Value =
             serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
         match key {
-            "dns" | "tun" => ensure!(value.is_mapping(), "请输入 YAML 对象"),
+            "dns" | "tun" | "sniffer" | "hosts" | "rule-providers" | "proxy-providers" => {
+                ensure!(value.is_mapping(), "请输入 YAML 对象")
+            }
+            "proxy-groups" => ensure!(
+                value.as_sequence().is_some_and(|s| s
+                    .iter()
+                    .all(|g| g["name"].is_string() && g["type"].is_string())),
+                "需要带名称和类型的组列表"
+            ),
             "rules" => ensure!(
                 value
                     .as_sequence()
@@ -420,6 +456,30 @@ mod tests {
             r.0["dns"]["fake-ip-filter"][0].as_str(),
             Some("+.mesh.example")
         );
+    }
+    #[test]
+    fn raw_node_feeds_keep_rule_sets_and_get_a_selector() {
+        let nodes = "proxies: [{name: edge, type: http, server: localhost, port: 3128}]";
+        let bare = Profile::parse(nodes).unwrap();
+        assert_eq!(bare.selector(), Some("Pixiu"));
+        assert_eq!(bare.0["rules"][0].as_str(), Some("MATCH,Pixiu"));
+        let mut doc = Profile::parse(&format!(
+            "{nodes}\nrules: ['RULE-SET,work,DIRECT','MATCH,edge']"
+        ))
+        .unwrap();
+        doc.change(
+            "rule-providers",
+            "work: {type: file, path: ./work.yaml, behavior: domain}",
+        )
+        .unwrap();
+        doc.change("sniffer", "enable: true").unwrap();
+        assert_eq!(doc.0["rules"][0].as_str(), Some("RULE-SET,work,DIRECT"));
+        assert_eq!(
+            doc.0["rule-providers"]["work"]["type"].as_str(),
+            Some("file")
+        );
+        assert!(doc.change("proxy-groups", "[invalid]").is_err());
+        assert_eq!(Profile::parse(&doc.yaml().unwrap()).unwrap().0, doc.0);
     }
     #[test]
     fn exceptions_and_resolver_keep_provider_rules() {

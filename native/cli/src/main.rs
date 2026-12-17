@@ -74,7 +74,7 @@ enum Action {
     },
     /// Read a replacement YAML section from stdin, or print the current one.
     Section {
-        #[arg(value_parser=["dns","rules","tun","mode","log-level"])]
+        #[arg(value_parser=["dns","rules","tun","mode","log-level","sniffer","hosts","rule-providers","proxy-providers","proxy-groups"])]
         key: String,
         #[arg(long)]
         set: bool,

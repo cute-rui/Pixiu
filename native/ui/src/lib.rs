@@ -748,6 +748,11 @@ fn policy(s: State) -> AnyElement {
         .child(actions(vec![
             action("DNS", false, move || s.edit("dns")),
             action("规则", false, move || s.edit("rules")),
+            action("规则集", false, move || s.edit("rule-providers")),
+            action("代理组", false, move || s.edit("proxy-groups")),
+            action("代理集", false, move || s.edit("proxy-providers")),
+            action("域名映射", false, move || s.edit("hosts")),
+            action("嗅探", false, move || s.edit("sniffer")),
             action("TUN", false, move || {
                 if PHONE {
                     s.call("native", "")
@@ -882,6 +887,13 @@ fn tools(s: State) -> AnyElement {
                     action("版本", false, move || s.call("version", "")),
                     action("代理组", false, move || s.call("groups", "")),
                     action("规则列表", false, move || s.call("rules", "")),
+                    action("规则集状态", false, move || {
+                        s.call("rule-providers", "")
+                    }),
+                    action("代理集状态", false, move || {
+                        s.call("proxy-providers", "")
+                    }),
+                    action("内存用量", false, move || s.call("memory", "")),
                     action("清除 DNS 缓存", false, move || s.call("flush", "")),
                     action("打开配置目录", false, move || s.call("folder", "")),
                 ]))
