@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 use tempfile::NamedTempFile;
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -128,6 +128,19 @@ impl Desktop {
             settings,
         })
     }
+    pub fn save_wifi(&self, lines: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut config: toml::Table =
+            toml::from_str(&read(&self.config, "")?).map_err(|_| anyhow!("pixiu.toml 格式错误"))?;
+        let names = lines
+            .lines()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| toml::Value::String(v.to_owned()))
+            .collect();
+        config.insert("wifi_blacklist".into(), toml::Value::Array(names));
+        save(&self.config, &toml::to_string_pretty(&config)?)
+    }
     pub fn profile_path(&self) -> PathBuf {
         self.dir.join("profile.yaml")
     }
@@ -164,6 +177,65 @@ impl Desktop {
     }
     pub fn nb_status(&self) -> Result<Json> {
         Ok(serde_json::from_str(&self.netbird(&["status", "--json"])?)?)
+    }
+    /// Use the management host reported by the daemon. Only show a candidate;
+    /// the user chooses whether to replace their profile.
+    pub fn discover(&self) -> Result<String> {
+        let status = self.nb_status()?;
+        let management = Url::parse(
+            status["management"]["url"]
+                .as_str()
+                .context("无法读取管理服务器")?,
+        )?;
+        let host = management
+            .domain()
+            .context("管理服务器需要域名")?
+            .trim_end_matches('.')
+            .to_string();
+        std::thread::spawn(move || -> Result<String> {
+            let resolver = hickory_resolver::Resolver::from_system_conf()?;
+            let records = resolver.srv_lookup(format!("_pixiu._tcp.{host}."))?;
+            let mut list = records.iter().collect::<Vec<_>>();
+            list.sort_by_key(|r| {
+                (
+                    r.priority(),
+                    std::cmp::Reverse(r.weight()),
+                    r.target().to_string(),
+                    r.port(),
+                )
+            });
+            for record in list {
+                let domain = record.target().to_utf8();
+                if record.port() == 0 || domain == "." {
+                    continue;
+                }
+                let Ok(addresses) = resolver.lookup_ip(domain.as_str()) else {
+                    continue;
+                };
+                if addresses.iter().next().is_none()
+                    || addresses.iter().any(|ip| {
+                        overlay(ip)
+                            || ip.is_loopback()
+                            || ip.is_unspecified()
+                            || ip.is_multicast()
+                            || match ip {
+                                IpAddr::V4(x) => x.is_link_local(),
+                                IpAddr::V6(x) => x.is_unicast_link_local(),
+                            }
+                    })
+                {
+                    continue;
+                }
+                let mut url = Url::parse("https://example.invalid/pixiu.yaml")?;
+                url.set_host(Some(domain.trim_end_matches('.')))?;
+                url.set_port(Some(record.port()))
+                    .map_err(|_| anyhow!("SRV 端口无效"))?;
+                return Ok(url.to_string());
+            }
+            bail!("没有可用的 SRV 记录")
+        })
+        .join()
+        .map_err(|_| anyhow!("SRV 查询失败"))?
     }
     pub fn refresh(&self) -> Result<()> {
         if !self.settings.remote.is_empty() {
@@ -230,8 +302,17 @@ impl Desktop {
         let (id, start, exe): (u32, u64, PathBuf) = serde_json::from_str(&record)?;
         let pid = Pid::from_u32(id);
         let mut sys = System::new();
-        sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing()
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always),
+        );
         if let Some(p) = sys.process(pid) {
+            if matches!(p.status(), ProcessStatus::Zombie | ProcessStatus::Dead) {
+                return Ok(None);
+            }
             ensure!(
                 start == p.start_time()
                     && p.exe() == Some(exe.as_path())
@@ -255,7 +336,9 @@ impl Desktop {
         self.check_wifi(yes)?;
         let _lock = self.lock()?;
         ensure!(self.process()?.is_none(), "Mihomo 已运行");
-        if !self.profile_path().exists() {
+        if !self.settings.remote.is_empty()
+            && (!self.profile_path().exists() || self.profile()?.0 == Profile::parse(DEFAULT)?.0)
+        {
             self.refresh()?;
         }
         self.write_runtime(&self.profile()?, false)?;
@@ -289,10 +372,18 @@ impl Desktop {
             let mut sys = System::new();
             for _ in 0..60 {
                 ensure!(child.try_wait()?.is_none(), "Mihomo 启动失败，请查看日志");
-                sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+                sys.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&[pid]),
+                    true,
+                    ProcessRefreshKind::nothing()
+                        .with_exe(UpdateKind::Always)
+                        .with_cmd(UpdateKind::Always),
+                );
                 if let Some(p) = sys.process(pid) {
                     if let Some(exe) = p.exe() {
-                        if self.api("GET", "/version", None).is_ok() {
+                        if p.cmd().iter().any(|s| s == self.dir.as_os_str())
+                            && self.api("GET", "/version", None).is_ok()
+                        {
                             save(
                                 &self.dir.join("process.json"),
                                 &serde_json::to_string(&(id, p.start_time(), exe))?,
@@ -357,15 +448,18 @@ impl Desktop {
             serde_json::from_str(&raw)?
         })
     }
-    pub fn select(&self, group: &str, node: &str) -> Result<()> {
-        let group: String = url::form_urlencoded::byte_serialize(group.as_bytes())
+    fn group_path(group: &str) -> Result<String> {
+        ensure!(!matches!(group, "." | ".." | ""), "代理组名称无效");
+        let encoded = url::form_urlencoded::byte_serialize(group.as_bytes())
             .collect::<String>()
             .replace('+', "%20");
-        self.api(
-            "PUT",
-            &format!("/proxies/{group}"),
-            Some(json!({"name":node})),
-        )?;
+        Ok(format!("/proxies/{encoded}"))
+    }
+    pub fn group(&self, group: &str) -> Result<Json> {
+        self.api("GET", &Self::group_path(group)?, None)
+    }
+    pub fn select(&self, group: &str, node: &str) -> Result<()> {
+        self.api("PUT", &Self::group_path(group)?, Some(json!({"name":node})))?;
         Ok(())
     }
     pub fn logs(&self) -> Result<String> {

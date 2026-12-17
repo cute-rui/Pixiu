@@ -23,3 +23,11 @@ echo 'direct' | pixiu section mode --set
 pixiu section mode | grep -q direct
 pixiu stop
 pixiu status | grep -q stopped
+# The Rust CLI must forward upstream arguments and exit status unchanged.
+curl --retry 3 -fLsS https://github.com/netbirdio/netbird/releases/download/v0.85.1/netbird_0.85.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/netbird.tar.gz"
+echo "968da59cf5b510f9a87f571d5e74ec191d1df768476dd256429fdbf99a62df0c  $RUNNER_TEMP/netbird.tar.gz" | sha256sum -c -
+tar -xzf "$RUNNER_TEMP/netbird.tar.gz" -C "$RUNNER_TEMP" netbird
+pixiu nb version | grep '0.85.1'
+pixiu nb networks --help > "$RUNNER_TEMP/networks-help"
+grep -q 'deselect' "$RUNNER_TEMP/networks-help"
+if pixiu nb invalid-subcommand; then exit 1; fi

@@ -25,7 +25,7 @@ jobs:
           workspaces: native
           cache-on-failure: true
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev xvfb xdotool imagemagick fonts-noto-cjk
       - name: Test shared policy and CLI
         working-directory: native
         run: cargo test -p pixiu-core -p pixiu
@@ -40,16 +40,28 @@ jobs:
         with:
           name: dependency-lock
           path: native/Cargo.lock
-      - name: Exercise upstream Mihomo
+      - name: Launch GTK and capture both layouts
+        if: runner.os == 'Linux'
+        working-directory: native
+        run: xvfb-run -a bash ui/smoke.sh
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screenshots
+          path: native/*.png
+      - name: Exercise upstream Mihomo and NetBird
         if: runner.os == 'Linux'
         working-directory: native
         run: bash cli/smoke.sh
+      - name: Preserve Unix executable bits
+        if: runner.os != 'Windows'
+        working-directory: native/target/debug
+        run: tar czf pixiu-native.tar.gz pixiu-ui pixiu
       - uses: actions/upload-artifact@v4
         with:
           name: pixiu-native-${{ matrix.os }}
           path: |
-            native/target/debug/pixiu
-            native/target/debug/pixiu-ui
+            native/target/debug/pixiu-native.tar.gz
             native/target/debug/pixiu.exe
             native/target/debug/pixiu-ui.exe
             native/Cargo.lock

@@ -42,6 +42,8 @@ struct State {
     section: Signal<String>,
     query: Signal<String>,
     selected: Signal<String>,
+    url: Signal<String>,
+    wifi: Signal<String>,
 }
 impl State {
     fn new() -> Self {
@@ -57,6 +59,8 @@ impl State {
             section: signal("dns".into()),
             query: signal(String::new()),
             selected: signal(String::new()),
+            url: signal(String::new()),
+            wifi: signal(String::new()),
         }
     }
     fn fail(self, err: impl ToString) {
@@ -110,6 +114,12 @@ impl State {
                         self.profile.set(yaml.to_owned());
                         self.edit(&self.section.get_untracked());
                     }
+                    if let Some(list) = v["wifi"].as_str() {
+                        self.wifi.set(list.into());
+                    }
+                    if let Some(url) = v["url"].as_str() {
+                        self.url.set(url.into());
+                    }
                     if let Some(name) = v["selected"].as_str() {
                         self.selected.set(name.to_owned());
                     }
@@ -134,6 +144,7 @@ impl State {
         match i {
             0 | 1 => self.call("status", ""),
             2 => self.call("routes", ""),
+            3 if self.profile.get_untracked().is_empty() => self.call("load", ""),
             5 => self.call("connections", ""),
             6 => self.call("logs", ""),
             _ => {}
@@ -166,6 +177,9 @@ fn shell() -> impl IntoElement {
                 continue;
             }
             if let Ok(v) = result {
+                if let Some(name) = v["selected"].as_str() {
+                    state.selected.set(name.into());
+                }
                 if let Some(status) = v.get("status") {
                     state.status.set(status.clone());
                 }
@@ -405,7 +419,7 @@ fn overview(s: State) -> AnyElement {
                     .text_color(rgb(0xd0dfea)),
                 )
                 .child(actions(vec![
-                    action("连接", true, move || s.call("up", "")),
+                    action("连接内网", true, move || s.call("up", "")),
                     action("断开", false, move || s.call("down", "")),
                     action("设备详情", false, move || s.go(1)),
                 ])),
@@ -555,7 +569,7 @@ fn routes(s: State) -> AnyElement {
         .into_element()
 }
 fn nodes(s: State) -> AnyElement {
-    let url = signal(String::new());
+    let url = s.url;
     let name = signal(String::new());
     let addr = signal(String::new());
     let user = signal(String::new());
@@ -565,6 +579,11 @@ fn nodes(s: State) -> AnyElement {
         .gap_3()
         .child(title("订阅与出口"))
         .child(field(url, "订阅 URL", true))
+        .child((!PHONE).then(|| {
+            actions(vec![action("从 NetBird 发现订阅", false, move || {
+                s.call("discover", "")
+            })])
+        }))
         .child(actions(vec![
             action("导入订阅", true, move || {
                 s.call("subscribe", &url.get_untracked())
@@ -660,13 +679,50 @@ fn nodes(s: State) -> AnyElement {
         .into_element()
 }
 fn policy(s: State) -> AnyElement {
+    let resolver = signal(String::new());
+    let domain = signal(String::new());
     view()
         .gap_3()
         .child(title("Mihomo 配置"))
+        .child(PHONE.then(|| note("隧道由系统 VPN 管理。DNS 入口与内网后缀由 NetBird 自动配置。")))
+        .child(title("上游 DNS"))
+        .child(field(
+            resolver,
+            "如 1.1.1.1 或 https://dns.example/dns-query",
+            false,
+        ))
+        .child(actions(vec![action(
+            "替换默认解析器",
+            false,
+            move || s.apply(|p| p.resolver(&resolver.get_untracked())),
+        )]))
+        .child(title("优先分流规则"))
+        .child(field(domain, "域名后缀、IP 地址或 CIDR", false))
+        .child(actions(
+            [
+                ("走代理", "proxy"),
+                ("直接连接", "DIRECT"),
+                ("拦截", "REJECT"),
+            ]
+            .into_iter()
+            .map(|(label, target)| {
+                action(label, false, move || {
+                    s.apply(|p| p.exception(&domain.get_untracked(), target))
+                })
+            })
+            .collect(),
+        ))
+        .child(title("高级编辑"))
         .child(actions(vec![
             action("DNS", false, move || s.edit("dns")),
             action("规则", false, move || s.edit("rules")),
-            action("TUN", false, move || s.edit("tun")),
+            action("TUN", false, move || {
+                if PHONE {
+                    s.call("native", "")
+                } else {
+                    s.edit("tun")
+                }
+            }),
             action("完整 YAML", false, move || s.edit("yaml")),
         ]))
         .child(
@@ -745,6 +801,26 @@ fn tools(s: State) -> AnyElement {
     let name = signal(String::new());
     view()
         .gap_3()
+        .child(title("Wi-Fi 黑名单"))
+        .child(note(
+            "每行一个网络名。连接这些网络时，Pixiu 会阻止自动启动。",
+        ))
+        .child(
+            input()
+                .value(move || s.wifi.get())
+                .multiline(true)
+                .h(px(90.))
+                .p_3()
+                .bg(rgb(0xffffff))
+                .text_color(rgb(INK))
+                .border_1()
+                .border_color(rgb(LINE))
+                .rounded(px(7.))
+                .on_change(move |v: &str| s.wifi.set(v.to_owned())),
+        )
+        .child(actions(vec![action("保存黑名单", false, move || {
+            s.call("wifi", &s.wifi.get_untracked())
+        })]))
         .child(title("NetBird 管理"))
         .child(actions(vec![
             action("完整 NetBird 客户端", true, move || {

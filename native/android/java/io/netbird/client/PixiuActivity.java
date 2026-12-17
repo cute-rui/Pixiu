@@ -110,7 +110,10 @@ public final class PixiuActivity extends MainActivity {
                         .append(r.getNetwork()).append("    ").append(r.getStatus()).append('\n');
                 }
                 return result.put("output",out.toString());
-            case "load": result.put("profile",store.getString("profile",""));
+            case "wifi":
+                prefs.setWifiBlacklist(arg);
+                return result.put("message","黑名单已保存");
+            case "load": result.put("profile",store.getString("profile","")).put("wifi",prefs.getWifiBlacklist()).put("url",prefs.getPixiuSubscription());
             case "status": case "up": case "down":
                 JSONArray peers=new JSONArray();
                 var info=getPeersList();

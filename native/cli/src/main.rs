@@ -67,6 +67,7 @@ enum Action {
     /// Read a YAML profile from stdin.
     Import,
     Nodes,
+    Discover,
     Select {
         group: String,
         node: String,
@@ -202,6 +203,7 @@ fn main() -> Result<()> {
                 .unwrap_or(1),
         ),
         Action::Import => d.apply(&Profile::parse(&stdin()?)?)?,
+        Action::Discover => println!("{}", d.discover()?),
         Action::Nodes => println!("{}", d.profile()?.nodes()),
         Action::Select { group, node } => d.select(&group, &node)?,
         Action::Section { key, set } => {

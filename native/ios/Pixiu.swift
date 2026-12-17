@@ -44,6 +44,9 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             case "native": reply([String:String]()); advanced()
             case "up": vm.connect(); reply(["message":"已请求连接"])
             case "down": vm.close(); reply(["message":"已请求断开"])
+            case "wifi":
+                UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)?.set(arg,forKey:GlobalConstants.keyWifiBlacklist)
+                reply(["message":"黑名单已保存"])
             case "load","status":
                 let peers = vm.peerViewModel.peerInfo.map { p in
                     ["fqdn":p.fqdn,"netbirdIp":p.ip,"status":p.connStatus,
@@ -53,7 +56,12 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 let status: [String:Any] = ["netbirdIp":vm.ip,"fqdn":vm.fqdn,"daemonStatus":vm.extensionStateText,
                     "engine":selected.isEmpty ? "未指定" : selected,"peers":["details":peers]]
                 var result: [String:Any] = ["status":status,"selected":selected]
-                if op == "load" { result["profile"] = yaml }
+                if op == "load" {
+                    let prefs=UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)
+                    result["profile"] = yaml
+                    result["wifi"] = prefs?.string(forKey:GlobalConstants.keyWifiBlacklist) ?? ""
+                    result["url"] = prefs?.string(forKey:GlobalConstants.keyPixiuSubscription) ?? ""
+                }
                 reply(result)
             case "fetch":
                 guard let url = URL(string: arg), ["http","https"].contains(url.scheme ?? "") else { reply(nil); return }

@@ -122,6 +122,66 @@ impl Profile {
         Ok(())
     }
 
+    pub fn resolver(&mut self, value: &str) -> Result<()> {
+        let entry = value.trim();
+        if entry.parse::<IpAddr>().is_err() && entry.parse::<SocketAddr>().is_err() {
+            let url = Url::parse(entry).context("需要 IP、DoH 或 DoT 地址")?;
+            ensure!(
+                matches!(url.scheme(), "https" | "tls" | "quic" | "tcp") && url.host().is_some(),
+                "DNS 地址无效"
+            );
+        }
+        if self.0["dns"].is_null() {
+            self.0["dns"] = as_yaml(json!({}));
+        }
+        let dns = &mut self.0["dns"];
+        dns["enable"] = Value::Bool(true);
+        dns["nameserver"] = as_yaml([entry]);
+        Ok(())
+    }
+
+    /// Add a narrow exception ahead of any catch-all. Keep providers and order intact.
+    pub fn exception(&mut self, pattern: &str, route: &str) -> Result<()> {
+        let pattern = pattern.trim().trim_end_matches('.');
+        ensure!(
+            !pattern.is_empty() && !pattern.contains([',', '\r', '\n', ' ']),
+            "请输入域名或 CIDR"
+        );
+        let target = match route {
+            "DIRECT" | "REJECT" => route,
+            "proxy" => self.selector().context("请先添加代理节点")?,
+            _ => bail!("策略无效"),
+        };
+        let matcher = if let Some((ip, mask)) = pattern.split_once('/') {
+            let ip: IpAddr = ip.parse()?;
+            let bits = mask.parse::<u8>()?;
+            ensure!(
+                bits > 0 && bits <= if ip.is_ipv4() { 32 } else { 128 },
+                "请指定非默认网段"
+            );
+            format!("IP-CIDR,{ip}/{bits}")
+        } else if let Ok(ip) = pattern.parse::<IpAddr>() {
+            format!("IP-CIDR,{ip}/{}", if ip.is_ipv4() { 32 } else { 128 })
+        } else {
+            let domain = url::Host::parse(pattern)?.to_string();
+            ensure!(
+                !domain.contains([',', '/', '*', ':'])
+                    && domain.split('.').all(|label| !label.is_empty()),
+                "请输入域名"
+            );
+            format!("DOMAIN-SUFFIX,{domain}")
+        };
+        let prefix = format!("{matcher},");
+        let rule = Value::from(format!("{prefix}{target}"));
+        if self.0["rules"].is_null() {
+            self.0["rules"] = as_yaml(Vec::<String>::new());
+        }
+        let rules = self.0["rules"].as_sequence_mut().context("规则不是列表")?;
+        rules.retain(|s| !s.as_str().is_some_and(|rule| rule.starts_with(&prefix)));
+        rules.insert(0, rule);
+        Ok(())
+    }
+
     pub fn nodes(&self) -> Json {
         Json::Array(self.0["proxies"].as_sequence().into_iter().flatten()
             .map(|n| json!({"name":n["name"],"type":n["type"],"server":n["server"],"port":n["port"]})).collect())
@@ -311,6 +371,26 @@ impl Profile {
                 }
             }
         }
+        // NetBird installs split DNS in the operating system. Keep overlay
+        // domains out of fake-IP and resolve them with the system resolver.
+        if let Some(host) = status["fqdn"].as_str() {
+            if let Some((_, suffix)) = host.trim_end_matches('.').split_once('.') {
+                if suffix.contains('.') && doc["dns"]["enable"].as_bool() == Some(true) {
+                    let domain = format!("+.{suffix}");
+                    let dns = &mut doc["dns"];
+                    if dns["nameserver-policy"].is_null() {
+                        dns["nameserver-policy"] = as_yaml(json!({}));
+                    }
+                    ensure!(dns["nameserver-policy"].is_mapping(), "DNS 策略格式错误");
+                    if dns["nameserver-policy"][&domain].is_null() {
+                        dns["nameserver-policy"][&domain] = Value::from("system");
+                    }
+                    if dns["enhanced-mode"].as_str() == Some("fake-ip") {
+                        push_unique(&mut dns["fake-ip-filter"], &domain)?;
+                    }
+                }
+            }
+        }
         Ok(Self(doc))
     }
 }
@@ -318,6 +398,53 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlay_dns_does_not_replace_subscription_policy() {
+        let mut p = Profile::parse(DEFAULT).unwrap();
+        p.change(
+            "dns",
+            "enable: true\nenhanced-mode: fake-ip\nnameserver-policy: {'+.work.test': 10.0.0.53}",
+        )
+        .unwrap();
+        let status = json!({"fqdn":"device.mesh.example."});
+        let r = p.runtime(&status, "wt0", "127.0.0.1:9090", "x").unwrap();
+        assert_eq!(
+            r.0["dns"]["nameserver-policy"]["+.mesh.example"].as_str(),
+            Some("system")
+        );
+        assert_eq!(
+            r.0["dns"]["nameserver-policy"]["+.work.test"].as_str(),
+            Some("10.0.0.53")
+        );
+        assert_eq!(
+            r.0["dns"]["fake-ip-filter"][0].as_str(),
+            Some("+.mesh.example")
+        );
+    }
+    #[test]
+    fn exceptions_and_resolver_keep_provider_rules() {
+        let mut p = Profile::parse(
+            "dns: {enhanced-mode: fake-ip}\nrules: ['RULE-SET,work,DIRECT','MATCH,REJECT']",
+        )
+        .unwrap();
+        p.resolver("https://dns.example/dns-query").unwrap();
+        p.exception("example.com", "REJECT").unwrap();
+        p.exception("example.com", "DIRECT").unwrap();
+        p.exception("2001:db8::/32", "REJECT").unwrap();
+        assert!(p.exception("x,DIRECT", "REJECT").is_err());
+        assert!(p.exception("::/0", "DIRECT").is_err());
+        assert!(p.resolver("not a server").is_err());
+        assert_eq!(p.0["dns"]["enhanced-mode"].as_str(), Some("fake-ip"));
+        assert_eq!(
+            p.0["rules"],
+            as_yaml([
+                "IP-CIDR,2001:db8::/32,REJECT",
+                "DOMAIN-SUFFIX,example.com,DIRECT",
+                "RULE-SET,work,DIRECT",
+                "MATCH,REJECT"
+            ])
+        );
+    }
     #[test]
     fn nodes_are_data_not_yaml() {
         let mut p = Profile::parse(DEFAULT).unwrap();

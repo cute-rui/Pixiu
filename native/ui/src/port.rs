@@ -32,16 +32,41 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                     d.start(false)?;
                 }
                 "stop" => d.stop()?,
-                "load" => v["profile"] = d.profile()?.yaml()?.into(),
+                "load" => {
+                    v["profile"] = d.profile()?.yaml()?.into();
+                    v["wifi"] = d.settings.wifi_blacklist.join("\n").into();
+                    v["url"] = d.settings.remote.clone().into();
+                }
                 _ => {}
             }
             let mut status = d
                 .nb_status()
                 .unwrap_or_else(|e| json!({"daemonStatus":"不可用","notice":e.to_string()}));
             status["engine"] = d.status()?.into();
+            let mut selected = String::new();
+            if status["engine"] != "stopped" {
+                if let Ok(p) = d.profile() {
+                    let group = if p.0["mode"].as_str() == Some("global") {
+                        Some("GLOBAL")
+                    } else {
+                        p.selector()
+                    };
+                    if let Some(group) = group {
+                        if let Ok(info) = d.group(group) {
+                            selected = info["now"].as_str().unwrap_or("").into();
+                        }
+                    }
+                }
+            }
+            v["selected"] = selected.into();
             v["status"] = status;
             return Ok(v);
         }
+        "wifi" => {
+            d.save_wifi(arg)?;
+            return Ok(json!({"message":"黑名单已保存"}));
+        }
+        "discover" => return Ok(json!({"url":d.discover()?,"message":"已发现地址，确认后导入"})),
         "apply" | "subscribe" => {
             let p = Profile::parse(&if op == "apply" {
                 arg.to_owned()
@@ -53,9 +78,12 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
         }
         "select" => {
             let p = d.profile()?;
-            let group = p
-                .selector()
-                .ok_or_else(|| anyhow::anyhow!("需要 select 代理组"))?;
+            let group = if p.0["mode"].as_str() == Some("global") {
+                Some("GLOBAL")
+            } else {
+                p.selector()
+            }
+            .ok_or_else(|| anyhow::anyhow!("需要 select 代理组"))?;
             d.select(group, arg)?;
             return Ok(json!({"selected":arg,"message":"已选择节点"}));
         }

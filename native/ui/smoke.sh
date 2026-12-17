@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+export GSK_RENDERER=cairo
+export XDG_CONFIG_HOME="$RUNNER_TEMP/ui-smoke"
+mkdir -p "$XDG_CONFIG_HOME"
+target/debug/pixiu-ui &
+pid=$!
+trap 'kill "$pid" || true' EXIT
+for _ in {1..20}; do
+    if win=$(xdotool search --onlyvisible --name '^Pixiu$' | head -1) && [[ -n "$win" ]]; then
+        sleep 2
+        import -window "$win" desktop.png
+        xdotool windowsize "$win" 410 780
+        sleep 1
+        import -window "$win" compact.png
+        exit 0
+    fi
+    sleep 1
+done
+exit 1
