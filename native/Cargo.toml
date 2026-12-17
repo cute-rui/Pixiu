@@ -1,0 +1,20 @@
+[workspace]
+members = ["core", "cli", "ui"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+version = "0.2.0"
+publish = false
+
+[workspace.dependencies]
+pixiu-core = { path = "core" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "debuginfo"

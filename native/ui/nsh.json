@@ -1,0 +1,8 @@
+{
+  "name": "Pixiu",
+  "id": "io.github.cute-rui.pixiu.native",
+  "version": "0.2.0",
+  "rust": ".",
+  "root": "App",
+  "capabilities": { "host": ["pixiu"] }
+}
