@@ -120,8 +120,18 @@ impl Desktop {
     pub fn open() -> Result<Self> {
         let base = dirs::config_dir().context("无配置目录")?;
         let config = base.join("pixiu.toml");
-        let settings =
+        let mut settings: Config =
             toml::from_str(&read(&config, "")?).map_err(|_| anyhow!("pixiu.toml 格式错误"))?;
+        let defaults = Config::default();
+        if settings.mihomo_binary.is_empty() {
+            settings.mihomo_binary = defaults.mihomo_binary;
+        }
+        if settings.external_controller.is_empty() {
+            settings.external_controller = defaults.external_controller;
+        }
+        if settings.netbird_binary.is_empty() {
+            settings.netbird_binary = defaults.netbird_binary;
+        }
         Ok(Self {
             dir: base.join("pixiu-native"),
             config,
@@ -415,13 +425,28 @@ impl Desktop {
                     .unwrap_or_else(|| p.kill()),
                 "停止失败"
             );
-            for _ in 0..50 {
-                if self.process()?.is_none() {
+            // During teardown Linux may drop /proc/pid/{cmdline,exe} before
+            // the process becomes a zombie. Poll liveness only after the
+            // one verified signal. Never send another signal to a reused PID.
+            let mut watcher = System::new();
+            for attempt in 0..=100 {
+                watcher.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&[pid]),
+                    true,
+                    ProcessRefreshKind::nothing(),
+                );
+                if watcher.process(pid).is_none_or(|current| {
+                    current.start_time() != p.start_time()
+                        || matches!(
+                            current.status(),
+                            ProcessStatus::Zombie | ProcessStatus::Dead
+                        )
+                }) {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                ensure!(attempt < 100, "进程未退出");
+                std::thread::sleep(Duration::from_millis(50));
             }
-            ensure!(self.process()?.is_none(), "进程未退出");
         }
         let path = self.dir.join("process.json");
         if path.exists() {

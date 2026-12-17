@@ -21,6 +21,8 @@ with (host / view).open("a") as f:
     f.write((src / "Pixiu.swift").read_text())
 anchor = '        case let s where s.hasPrefix("PixiuSub:"):'
 insert("NetbirdNetworkExtension/PacketTunnelProvider.swift",anchor,(src/"ProviderCases.swift.inc").read_text()+anchor)
+with (host / "NetbirdNetworkExtension/PacketTunnelProvider.swift").open("a") as f:
+    f.write((src / "Subscription.swift.inc").read_text())
 with (host / "NetBird-Bridging-Header.h").open("a") as f:
     f.write("\n"+(src/"Pixiu.h").read_text())
 proj = host / "NetBird.xcodeproj/project.pbxproj"

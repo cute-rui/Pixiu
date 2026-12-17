@@ -93,6 +93,10 @@ jobs:
         with:
           workspaces: native
           cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Derived/SourcePackages
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios-client/**/Package.resolved') }}
       - run: bash native/ios/build.sh
       - uses: actions/upload-artifact@v4
         with:
