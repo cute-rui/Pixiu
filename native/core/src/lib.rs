@@ -39,10 +39,14 @@ fn overlay(ip: IpAddr) -> bool {
 }
 
 fn push_unique(list: &mut Value, item: &str) -> Result<()> {
-    if list.is_null() { *list = as_yaml(Vec::<String>::new()); }
+    if list.is_null() {
+        *list = as_yaml(Vec::<String>::new());
+    }
     let items = list.as_sequence_mut().context("需要列表")?;
     let val = Value::from(item);
-    if !items.contains(&val) { items.push(val); }
+    if !items.contains(&val) {
+        items.push(val);
+    }
     Ok(())
 }
 
@@ -52,39 +56,66 @@ impl Profile {
         let raw = raw.trim();
         let decoded;
         let body = if !raw.contains(':') {
-            decoded = String::from_utf8(STANDARD.decode(raw.split_whitespace().collect::<String>())?)?;
+            decoded =
+                String::from_utf8(STANDARD.decode(raw.split_whitespace().collect::<String>())?)?;
             decoded.as_str()
-        } else { raw };
-        let mut v: Value = serde_yaml::from_str(body).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
+        } else {
+            raw
+        };
+        let mut v: Value =
+            serde_yaml::from_str(body).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
         ensure!(v.is_mapping(), "配置需要 YAML 对象");
         v.apply_merge()?;
         for key in ["dns", "tun"] {
             ensure!(v[key].is_null() || v[key].is_mapping(), "{key} 需要对象");
         }
-        for key in ["rules","proxies","proxy-groups"] {
+        for key in ["rules", "proxies", "proxy-groups"] {
             ensure!(v[key].is_null() || v[key].is_sequence(), "{key} 需要列表");
         }
-        ensure!(["rules","proxies","proxy-providers"].iter().any(|k| !v[*k].is_null()), "未找到规则或节点");
+        ensure!(
+            ["rules", "proxies", "proxy-providers"]
+                .iter()
+                .any(|k| !v[*k].is_null()),
+            "未找到规则或节点"
+        );
         if let Some(nodes) = v["proxies"].as_sequence() {
-            for n in nodes { ensure!(n["name"].is_string() && n["type"].is_string(), "节点缺少名称或类型"); }
+            for n in nodes {
+                ensure!(
+                    n["name"].is_string() && n["type"].is_string(),
+                    "节点缺少名称或类型"
+                );
+            }
         }
         Ok(Self(v))
     }
 
-    pub fn yaml(&self) -> Result<String> { Ok(serde_yaml::to_string(&self.0)?) }
+    pub fn yaml(&self) -> Result<String> {
+        Ok(serde_yaml::to_string(&self.0)?)
+    }
 
-    pub fn section(&self, key:&str) -> Result<String> {
-        if self.0[key].is_null() { return Ok(String::new()); }
+    pub fn section(&self, key: &str) -> Result<String> {
+        if self.0[key].is_null() {
+            return Ok(String::new());
+        }
         Ok(serde_yaml::to_string(&self.0[key])?)
     }
 
-    pub fn change(&mut self, key:&str, yaml:&str) -> Result<()> {
-        let value: Value = serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
+    pub fn change(&mut self, key: &str, yaml: &str) -> Result<()> {
+        let value: Value =
+            serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
         match key {
             "dns" | "tun" => ensure!(value.is_mapping(), "请输入 YAML 对象"),
-            "rules" => ensure!(value.as_sequence().is_some_and(|s| s.iter().all(Value::is_string)), "规则应为 YAML 字符串列表"),
-            "mode" => ensure!(matches!(yaml, "rule"|"direct"|"global"), "未知模式"),
-            "log-level" => ensure!(matches!(yaml, "debug"|"info"|"warning"|"error"|"silent"), "未知日志等级"),
+            "rules" => ensure!(
+                value
+                    .as_sequence()
+                    .is_some_and(|s| s.iter().all(Value::is_string)),
+                "规则应为 YAML 字符串列表"
+            ),
+            "mode" => ensure!(matches!(yaml, "rule" | "direct" | "global"), "未知模式"),
+            "log-level" => ensure!(
+                matches!(yaml, "debug" | "info" | "warning" | "error" | "silent"),
+                "未知日志等级"
+            ),
             _ => bail!("不支持的配置项"),
         }
         self.0[key] = value;
@@ -97,81 +128,186 @@ impl Profile {
     }
 
     pub fn selector(&self) -> Option<&str> {
-        self.0["proxy-groups"].as_sequence()?.iter()
-            .find(|g|g["type"].as_str()==Some("select"))?["name"].as_str()
+        self.0["proxy-groups"]
+            .as_sequence()?
+            .iter()
+            .find(|g| g["type"].as_str() == Some("select"))?["name"]
+            .as_str()
     }
 
-    pub fn add(&mut self, kind:&str, name:&str, address:&str, user:&str, password:&str) -> Result<()> {
+    pub fn add(
+        &mut self,
+        kind: &str,
+        name: &str,
+        address: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<()> {
         let name = name.trim();
-        let kind = match kind { "s5"|"socks5"=>"socks5", "http"|"ss"=>kind, _=>bail!("仅支持 ss、socks5、http") };
-        ensure!(!name.is_empty() && !name.contains([',','\n','\r']) && !matches!(name,"DIRECT"|"REJECT"|"GLOBAL"|"Pixiu"), "节点名称无效");
+        let kind = match kind {
+            "s5" | "socks5" => "socks5",
+            "http" | "ss" => kind,
+            _ => bail!("仅支持 ss、socks5、http"),
+        };
+        ensure!(
+            !name.is_empty()
+                && !name.contains([',', '\n', '\r'])
+                && !matches!(name, "DIRECT" | "REJECT" | "GLOBAL" | "Pixiu"),
+            "节点名称无效"
+        );
         let url = Url::parse(&format!("tcp://{address}"))?;
-        ensure!(url.path().is_empty() && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none(),"请输入 主机:端口");
-        let server = url.host_str().context("需要主机")?.trim_matches(['[',']']);
-        let port = url.port().filter(|p| *p>0).context("需要有效端口")?;
+        ensure!(
+            url.path().is_empty()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "请输入 主机:端口"
+        );
+        let server = url.host_str().context("需要主机")?.trim_matches(['[', ']']);
+        let port = url.port().filter(|p| *p > 0).context("需要有效端口")?;
         let mut n = json!({"name":name,"type":kind,"server":server,"port":port});
-        if kind=="ss" {
-            ensure!(!user.is_empty() && !password.is_empty(),"SS 需要加密方式及密码");
+        if kind == "ss" {
+            ensure!(
+                !user.is_empty() && !password.is_empty(),
+                "SS 需要加密方式及密码"
+            );
             n["cipher"] = user.into();
-        } else if !user.is_empty() { n["username"]=user.into(); }
-        if !password.is_empty() { n["password"]=password.into(); }
-        if self.0["proxies"].is_null(){self.0["proxies"]=as_yaml(Vec::<String>::new());}
-        let nodes=self.0["proxies"].as_sequence_mut().context("节点列表无效")?;
-        ensure!(!nodes.iter().any(|p|p["name"].as_str()==Some(name)),"节点名重复");
+        } else if !user.is_empty() {
+            n["username"] = user.into();
+        }
+        if !password.is_empty() {
+            n["password"] = password.into();
+        }
+        if self.0["proxies"].is_null() {
+            self.0["proxies"] = as_yaml(Vec::<String>::new());
+        }
+        let nodes = self.0["proxies"]
+            .as_sequence_mut()
+            .context("节点列表无效")?;
+        ensure!(
+            !nodes.iter().any(|p| p["name"].as_str() == Some(name)),
+            "节点名重复"
+        );
         nodes.push(as_yaml(n));
         if self.selector().is_none() {
-            if self.0["proxy-groups"].is_null(){self.0["proxy-groups"]=as_yaml(Vec::<String>::new());}
-            let groups=self.0["proxy-groups"].as_sequence_mut().context("组列表无效")?;
-            ensure!(!groups.iter().any(|g|g["name"].as_str()==Some("Pixiu")),"Pixiu 组重名");
-            groups.insert(0,as_yaml(json!({"name":"Pixiu","type":"select","proxies":[name]})));
-            if self.0["rules"].is_null() || self.0["rules"]==as_yaml(["MATCH,DIRECT"]) {
-                self.0["rules"]=as_yaml(["MATCH,Pixiu"]);
+            if self.0["proxy-groups"].is_null() {
+                self.0["proxy-groups"] = as_yaml(Vec::<String>::new());
+            }
+            let groups = self.0["proxy-groups"]
+                .as_sequence_mut()
+                .context("组列表无效")?;
+            ensure!(
+                !groups.iter().any(|g| g["name"].as_str() == Some("Pixiu")),
+                "Pixiu 组重名"
+            );
+            groups.insert(
+                0,
+                as_yaml(json!({"name":"Pixiu","type":"select","proxies":[name]})),
+            );
+            if self.0["rules"].is_null() || self.0["rules"] == as_yaml(["MATCH,DIRECT"]) {
+                self.0["rules"] = as_yaml(["MATCH,Pixiu"]);
             }
         } else {
-            let group=self.0["proxy-groups"].as_sequence_mut().unwrap().iter_mut().find(|g|g["type"].as_str()==Some("select")).unwrap();
-            push_unique(&mut group["proxies"],name)?;
+            let group = self.0["proxy-groups"]
+                .as_sequence_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|g| g["type"].as_str() == Some("select"))
+                .unwrap();
+            push_unique(&mut group["proxies"], name)?;
         }
         Ok(())
     }
 
-    pub fn runtime(&self, status:&Json, iface:&str, controller:&str, secret:&str) -> Result<Self> {
-        let mut doc=self.0.clone();
-        let addr=controller.parse::<SocketAddr>().context("控制器需要 IP:端口")?;
-        ensure!(addr.ip().is_loopback() && addr.port()>0,"只支持本地控制器");
-        for k in ["external-controller-tls","external-controller-pipe","external-controller-unix","external-ui-url","external-ui","external-controller-cors"] {doc.as_mapping_mut().unwrap().remove(Value::from(k));}
-        doc["external-controller"]=Value::from(controller);
-        doc["secret"]=Value::from(secret);
-        if doc["tun"].is_null(){doc["tun"]=as_yaml(json!({}));}
-        let excluded=&mut doc["tun"]["route-exclude-address"];
-        for cidr in ["100.64.0.0/10","fc00::/7"] {push_unique(excluded,cidr)?;}
-        for network in status["networks"].as_array().into_iter().flatten().filter_map(Json::as_str) {
-            if let Some((ip,bits))=network.split_once('/') {
-                if let (Ok(ip),Ok(bits))=(ip.parse::<IpAddr>(),bits.parse::<u8>()) {
-                    if bits>0 && bits<=if ip.is_ipv4(){32}else{128} {push_unique(excluded,network)?;}
+    pub fn runtime(
+        &self,
+        status: &Json,
+        iface: &str,
+        controller: &str,
+        secret: &str,
+    ) -> Result<Self> {
+        let mut doc = self.0.clone();
+        let addr = controller
+            .parse::<SocketAddr>()
+            .context("控制器需要 IP:端口")?;
+        ensure!(
+            addr.ip().is_loopback() && addr.port() > 0,
+            "只支持本地控制器"
+        );
+        for k in [
+            "external-controller-tls",
+            "external-controller-pipe",
+            "external-controller-unix",
+            "external-ui-url",
+            "external-ui",
+            "external-controller-cors",
+        ] {
+            doc.as_mapping_mut().unwrap().remove(Value::from(k));
+        }
+        doc["external-controller"] = Value::from(controller);
+        doc["secret"] = Value::from(secret);
+        if doc["tun"].is_null() {
+            doc["tun"] = as_yaml(json!({}));
+        }
+        let excluded = &mut doc["tun"]["route-exclude-address"];
+        for cidr in ["100.64.0.0/10", "fc00::/7"] {
+            push_unique(excluded, cidr)?;
+        }
+        for network in status["networks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+        {
+            if let Some((ip, bits)) = network.split_once('/') {
+                if let (Ok(ip), Ok(bits)) = (ip.parse::<IpAddr>(), bits.parse::<u8>()) {
+                    if bits > 0 && bits <= if ip.is_ipv4() { 32 } else { 128 } {
+                        push_unique(excluded, network)?;
+                    }
                 }
             }
         }
-        let mut direct=Vec::new();
+        let mut direct = Vec::new();
         for p in status["peers"]["details"].as_array().into_iter().flatten() {
-            for s in [&p["iceCandidateEndpoint"]["remote"],&p["relayAddress"]].into_iter().filter_map(Json::as_str) {
-                let ip=s.parse::<IpAddr>().ok().or_else(||s.parse::<SocketAddr>().ok().map(|a|a.ip()))
-                    .or_else(||Url::parse(s).ok()?.host_str()?.trim_matches(['[',']']).parse().ok());
-                if let Some(ip)=ip.filter(|ip|!overlay(*ip)) {
-                    let cidr=format!("{ip}/{}",if ip.is_ipv4(){32}else{128});
-                    push_unique(excluded,&cidr)?;
-                    let rule=Value::from(format!("IP-CIDR,{cidr},DIRECT,no-resolve"));
-                    if !direct.contains(&rule){direct.push(rule);}
+            for s in [&p["iceCandidateEndpoint"]["remote"], &p["relayAddress"]]
+                .into_iter()
+                .filter_map(Json::as_str)
+            {
+                let ip = s
+                    .parse::<IpAddr>()
+                    .ok()
+                    .or_else(|| s.parse::<SocketAddr>().ok().map(|a| a.ip()))
+                    .or_else(|| {
+                        Url::parse(s)
+                            .ok()?
+                            .host_str()?
+                            .trim_matches(['[', ']'])
+                            .parse()
+                            .ok()
+                    });
+                if let Some(ip) = ip.filter(|ip| !overlay(*ip)) {
+                    let cidr = format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 });
+                    push_unique(excluded, &cidr)?;
+                    let rule = Value::from(format!("IP-CIDR,{cidr},DIRECT,no-resolve"));
+                    if !direct.contains(&rule) {
+                        direct.push(rule);
+                    }
                 }
             }
         }
-        if let Some(rules)=doc["rules"].as_sequence_mut(){
-            direct.retain(|r|!rules.contains(r));
-            rules.splice(0..0,direct);
+        if let Some(rules) = doc["rules"].as_sequence_mut() {
+            direct.retain(|r| !rules.contains(r));
+            rules.splice(0..0, direct);
         }
-        if let Some(nodes)=doc["proxies"].as_sequence_mut(){
+        if let Some(nodes) = doc["proxies"].as_sequence_mut() {
             for n in nodes {
-                if n["server"].as_str().and_then(|s|s.parse().ok()).is_some_and(overlay) {
-                    n["interface-name"]=Value::from(iface);
+                if n["server"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .is_some_and(overlay)
+                {
+                    n["interface-name"] = Value::from(iface);
                 }
             }
         }
@@ -184,28 +320,44 @@ mod tests {
     use super::*;
     #[test]
     fn nodes_are_data_not_yaml() {
-        let mut p=Profile::parse(DEFAULT).unwrap();
-        for k in ["ss","s5","http"] {p.add(k,k,"[fd00::1]:1080","aes-128-gcm","x: #y\nline").unwrap();}
-        assert!(p.add("s5","s5","x:1","","").is_err());
-        assert!(p.add("ss","bad","x:0","x","y").is_err());
+        let mut p = Profile::parse(DEFAULT).unwrap();
+        for k in ["ss", "s5", "http"] {
+            p.add(k, k, "[fd00::1]:1080", "aes-128-gcm", "x: #y\nline")
+                .unwrap();
+        }
+        assert!(p.add("s5", "s5", "x:1", "", "").is_err());
+        assert!(p.add("ss", "bad", "x:0", "x", "y").is_err());
         assert_eq!(p.0["rules"][0].as_str(), Some("MATCH,Pixiu"));
         assert!(!p.nodes().to_string().contains("line"));
-        assert_eq!(Profile::parse(&p.yaml().unwrap()).unwrap().0,p.0);
+        assert_eq!(Profile::parse(&p.yaml().unwrap()).unwrap().0, p.0);
     }
     #[test]
     fn runtime_only_and_idempotent() {
-        let mut p=Profile::parse(DEFAULT).unwrap();
-        p.add("s5","edge","100.91.0.1:1080","","").unwrap();
-        p.change("dns","enable: true\nnameserver-policy: {'+.mesh': 100.90.0.1}").unwrap();
-        let status=json!({"networks":["10.0.0.0/8","0.0.0.0/0","::/0"],"peers":{"details":[{"iceCandidateEndpoint":{"remote":"1.2.3.4:80"},"relayAddress":"rels://[2001:db8::3]:443"}]}});
-        let merge=|p:&Profile|p.runtime(&status,"wt0","127.0.0.1:9090","token").unwrap();
-        let r=merge(&p);
-        assert_eq!(merge(&r).0,r.0);
-        assert_eq!(p.0["dns"],r.0["dns"]);
+        let mut p = Profile::parse(DEFAULT).unwrap();
+        p.add("s5", "edge", "100.91.0.1:1080", "", "").unwrap();
+        p.change(
+            "dns",
+            "enable: true\nnameserver-policy: {'+.mesh': 100.90.0.1}",
+        )
+        .unwrap();
+        let status = json!({"networks":["10.0.0.0/8","0.0.0.0/0","::/0"],"peers":{"details":[{"iceCandidateEndpoint":{"remote":"1.2.3.4:80"},"relayAddress":"rels://[2001:db8::3]:443"}]}});
+        let merge = |p: &Profile| {
+            p.runtime(&status, "wt0", "127.0.0.1:9090", "token")
+                .unwrap()
+        };
+        let r = merge(&p);
+        assert_eq!(merge(&r).0, r.0);
+        assert_eq!(p.0["dns"], r.0["dns"]);
         assert!(p.0["secret"].is_null());
-        assert_eq!(r.0["proxies"][0]["interface-name"].as_str(),Some("wt0"));
-        assert_eq!(r.0["tun"]["route-exclude-address"].as_sequence().unwrap().len(),5);
-        assert!(p.runtime(&status,"wt0","0.0.0.0:9090","").is_err());
-        assert!(p.change("rules","not-a-list").is_err());
+        assert_eq!(r.0["proxies"][0]["interface-name"].as_str(), Some("wt0"));
+        assert_eq!(
+            r.0["tun"]["route-exclude-address"]
+                .as_sequence()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(p.runtime(&status, "wt0", "0.0.0.0:9090", "").is_err());
+        assert!(p.change("rules", "not-a-list").is_err());
     }
 }

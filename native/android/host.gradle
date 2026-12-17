@@ -1,0 +1,17 @@
+// Only applied by the Native Shell build. No edits in android-client/.
+gradle.beforeProject { p ->
+    if (p.path == ':app') {
+        p.pluginManager.withPlugin('com.android.application') {
+            p.androidComponents.finalizeDsl { dsl ->
+                def host = new File(p.rootDir, '../native/android')
+                def debug = dsl.sourceSets.getByName('debug')
+                debug.manifest.srcFile(new File(host,'AndroidManifest.xml'))
+                debug.java.srcDirs(new File(host,'java'),System.getenv('NSH_JAVA'))
+                debug.jniLibs.srcDir(System.getenv('PIXIU_LIBS'))
+                dsl.defaultConfig.ndk.abiFilters.addAll(['arm64-v8a','x86_64'])
+                dsl.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+                dsl.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+            }
+        }
+    }
+}

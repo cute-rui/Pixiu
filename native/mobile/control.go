@@ -1,0 +1,53 @@
+// Included only in the disposable gomobile build. No extra TCP controller.
+package android
+
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+)
+
+// PixiuControl runs inside the VPN process on both platforms.
+func PixiuControl(op, arg string) (string, error) {
+	switch op {
+	case "connections":
+		buf, err := json.Marshal(statistic.DefaultManager.Snapshot())
+		return string(buf), err
+	case "close":
+		if conn := statistic.DefaultManager.Get(arg); conn != nil {
+			return "", conn.Close()
+		}
+		return "", errors.New("connection ended")
+	case "settings":
+		var opts struct{ Mode, Level, Node string }
+		if err := json.Unmarshal([]byte(arg), &opts); err != nil {
+			return "", err
+		}
+		mode, validMode := tunnel.ModeMapping[opts.Mode]
+		level, validLevel := log.LogLevelMapping[opts.Level]
+		if !validMode || !validLevel {
+			return "", errors.New("invalid mode or level")
+		}
+		if mode == tunnel.Global {
+			proxy := tunnel.Proxies()["GLOBAL"]
+			if proxy == nil || opts.Node == "" {
+				return "", errors.New("select an exit first")
+			}
+			group, ok := proxy.Adapter().(outboundgroup.SelectAble)
+			if !ok {
+				return "", errors.New("no global selector")
+			}
+			if err := group.Set(opts.Node); err != nil {
+				return "", err
+			}
+		}
+		log.SetLevel(level)
+		tunnel.SetMode(mode)
+		return "ok", nil
+	}
+	return "", errors.New("unknown control")
+}

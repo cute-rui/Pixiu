@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-${{ github.ref }}
+  group: native-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   desktop:
@@ -36,6 +36,15 @@ jobs:
         working-directory: native
         run: cargo build --bins
       - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: dependency-lock
+          path: native/Cargo.lock
+      - name: Exercise upstream Mihomo
+        if: runner.os == 'Linux'
+        working-directory: native
+        run: bash cli/smoke.sh
+      - uses: actions/upload-artifact@v4
         with:
           name: pixiu-native-${{ matrix.os }}
           path: |
@@ -53,14 +62,34 @@ jobs:
         with:
           go-version-file: netbird/go.mod
           cache-dependency-path: netbird/go.sum
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: sdk
         with:
           path: ios-client/NetBirdSDK.xcframework
-          key: ios-sdk-${{ hashFiles('native/ios/sdk.sh','native/ios/*.go','netbird/**/*.go','netbird/go.*','bridge/*.go','bridge/go.*') }}
+          key: ios-sdk-${{ hashFiles('native/mobile/*.go','native/ios/sdk.sh','native/ios/*.go','netbird/**/*.go','netbird/go.*','bridge/*.go','bridge/go.*') }}
       - if: steps.sdk.outputs.cache-hit != 'true'
         run: bash native/ios/sdk.sh
+      - if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ios-client/NetBirdSDK.xcframework
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          cache-on-failure: true
+      - run: bash native/ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixiu-ios-simulator
+          path: Pixiu-simulator.zip
+          if-no-files-found: error
   android:
+    env:
+      NETBIRD_APPLICATION_ID: io.netbird.client
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -75,12 +104,46 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-      - run: sdkmanager --install "ndk;23.1.7779620" "platforms;android-36" "build-tools;34.0.0"
-      - uses: actions/cache@v4
+      - run: sdkmanager --install "ndk;23.1.7779620" "ndk;27.2.12479018" "platforms;android-36" "build-tools;34.0.0"
+      - uses: actions/cache/restore@v4
         id: sdk
         with:
           path: android-client/gomobile/netbird.aar
-          key: android-sdk-${{ hashFiles('android-client/build-android-lib.sh','netbird/**/*.go','netbird/go.*','bridge/*.go','bridge/go.*') }}
+          key: android-sdk-${{ hashFiles('native/mobile/*.go','native/android/sdk.sh','android-client/build-android-lib.sh','netbird/**/*.go','netbird/go.*','bridge/*.go','bridge/go.*') }}
       - if: steps.sdk.outputs.cache-hit != 'true'
-        working-directory: android-client
-        run: bash build-android-lib.sh
+        run: bash native/android/sdk.sh
+      - if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: android-client/gomobile/netbird.aar
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+      - uses: actions/checkout@v4
+        with:
+          repository: longbridge/nsh
+          ref: 138a434c038b0d7604eb8eaf82719aeb882629b2
+          sparse-checkout: crates/nsh-platform-android/java
+          path: nsh-source
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          cache-on-failure: true
+      - run: bash native/android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixiu-android-native
+          path: android-client/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          disable-animations: true
+          script: bash native/android/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-screenshot
+          path: native-android.png

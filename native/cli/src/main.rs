@@ -1,105 +1,254 @@
-use anyhow::{Result,ensure};
-use clap::{Parser,Subcommand,CommandFactory};
-use pixiu_core::{Profile,desktop::*};
-use std::{fs,process::Command,io::Read};
+use anyhow::{Result, ensure};
+use clap::{CommandFactory, Parser, Subcommand};
+use pixiu_core::{Profile, desktop::*};
+use std::{fs, io::Read, process::Command};
 
 #[derive(Parser)]
-#[command(version,about="Manage NetBird and Mihomo")]
-struct Args { #[command(subcommand)] command:Action }
+#[command(version, about = "Manage NetBird and Mihomo")]
+struct Args {
+    #[command(subcommand)]
+    command: Action,
+}
 #[derive(Subcommand)]
 enum Action {
-    Init{#[arg(long)] yes:bool},
-    Update{#[arg(long)] all:bool,#[arg(long)] config:bool,#[arg(long)] core:bool,#[arg(long)] geodata:bool,#[arg(long)] ui:bool},
+    Init {
+        #[arg(long)]
+        yes: bool,
+    },
+    Update {
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        config: bool,
+        #[arg(long)]
+        core: bool,
+        #[arg(long)]
+        geodata: bool,
+        #[arg(long)]
+        ui: bool,
+    },
     Apply,
-    Start{#[arg(long)] yes:bool},
+    Start {
+        #[arg(long)]
+        yes: bool,
+    },
     Status,
     Stop,
-    Restart{#[arg(long)] yes:bool},
+    Restart {
+        #[arg(long)]
+        yes: bool,
+    },
     Log,
-    Proxy{#[arg(value_parser=["export","unset"])] action:String},
-    Uninstall{#[arg(long)] yes:bool},
-    Completions{shell:clap_complete::Shell},
-    Cron{#[arg(value_parser=["enable","disable","status"])] action:String},
-    Upgrade{#[arg(long)] check:bool},
+    Proxy {
+        #[arg(value_parser=["export","unset"])]
+        action: String,
+    },
+    Uninstall {
+        #[arg(long)]
+        yes: bool,
+    },
+    Completions {
+        shell: clap_complete::Shell,
+    },
+    Cron {
+        #[arg(value_parser=["enable","disable","status"])]
+        action: String,
+    },
+    Upgrade {
+        #[arg(long)]
+        check: bool,
+    },
     /// Forward all arguments and interactive stdio to the upstream NetBird CLI.
-    #[command(alias="nb",disable_help_flag=true)]
-    Netbird{#[arg(trailing_var_arg=true,allow_hyphen_values=true)] args:Vec<std::ffi::OsString>},
+    #[command(alias = "nb", disable_help_flag = true)]
+    Netbird {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// Read a YAML profile from stdin.
     Import,
     Nodes,
-    Select{group:String,node:String},
+    Select {
+        group: String,
+        node: String,
+    },
     /// Read a replacement YAML section from stdin, or print the current one.
-    Section{#[arg(value_parser=["dns","rules","tun","mode","log-level"])] key:String,#[arg(long)] set:bool},
+    Section {
+        #[arg(value_parser=["dns","rules","tun","mode","log-level"])]
+        key: String,
+        #[arg(long)]
+        set: bool,
+    },
     Connections,
     /// Enter the password through stdin, never argv.
-    Add{#[arg(value_parser=["ss","s5","socks5","http"])] kind:String,name:String,address:String,#[arg(long,default_value="")] user:String},
+    Add {
+        #[arg(value_parser=["ss","s5","socks5","http"])]
+        kind: String,
+        name: String,
+        address: String,
+        #[arg(long, default_value = "")]
+        user: String,
+    },
 }
 
-fn stdin()->Result<String>{
-    let mut buf=String::new();
-    std::io::stdin().take(8*1024*1024+1).read_to_string(&mut buf)?;
-    ensure!(buf.len()<=8*1024*1024,"input too large");
+fn stdin() -> Result<String> {
+    let mut buf = String::new();
+    std::io::stdin()
+        .take(8 * 1024 * 1024 + 1)
+        .read_to_string(&mut buf)?;
+    ensure!(buf.len() <= 8 * 1024 * 1024, "input too large");
     Ok(buf)
 }
-fn main()->Result<()>{
-    let args=Args::parse();
-    let d=Desktop::open()?;
-    let settings=&d.settings;
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let d = Desktop::open()?;
+    let settings = &d.settings;
     match args.command {
-        Action::Init{yes}=>if yes{d.init()?;}else{println!("{} (use --yes)",d.config.display());},
-        Action::Update{all,config,core,geodata,ui}=>{
-            if all || config || !(core||geodata||ui){d.refresh()?;println!("profile: {}",d.profile_path().display());}
-            if all||core{println!("mihomo: {}",settings.mihomo_binary);}
-            if all||geodata||ui{println!("geodata and external UI are managed by Mihomo");}
+        Action::Init { yes } => {
+            if yes {
+                d.init()?;
+            } else {
+                println!("{} (use --yes)", d.config.display());
+            }
         }
-        Action::Apply=>{
-            if !settings.remote.is_empty(){d.refresh()?;}
+        Action::Update {
+            all,
+            config,
+            core,
+            geodata,
+            ui,
+        } => {
+            if all || config || !(core || geodata || ui) {
+                d.refresh()?;
+                println!("profile: {}", d.profile_path().display());
+            }
+            if all || core {
+                println!("mihomo: {}", settings.mihomo_binary);
+            }
+            if all || geodata || ui {
+                println!("geodata and external UI are managed by Mihomo");
+            }
+        }
+        Action::Apply => {
+            if !settings.remote.is_empty() {
+                d.refresh()?;
+            }
             d.apply(&d.profile()?)?;
-            println!("wrote {}",d.dir.join("config.yaml").display());
+            println!("wrote {}", d.dir.join("config.yaml").display());
         }
-        Action::Start{yes}=>println!("{}",d.start(yes)?),
-        Action::Status=>println!("{}",d.status()?),
-        Action::Stop=>d.stop()?,
-        Action::Restart{yes}=>{d.check_wifi(yes)?;d.stop()?;println!("{}",d.start(yes)?);}
-        Action::Log=>if d.dir.join("mihomo.log").exists(){print!("{}",d.logs()?)}else{println!("no log yet")},
-        Action::Proxy{action}=>if action=="unset"{println!("unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY")}else{
-            let profile=d.profile()?;
-            let port=profile.0["mixed-port"].as_u64().filter(|n|(1..=65535).contains(n)).ok_or_else(||anyhow::anyhow!("mixed-port is not enabled"))?;
-            println!("export http_proxy=http://127.0.0.1:{port}\nexport https_proxy=http://127.0.0.1:{port}\nexport all_proxy=socks5://127.0.0.1:{port}");
-        },
-        Action::Uninstall{yes}=>if yes{d.stop()?;fs::remove_dir_all(&d.dir)?;}else{println!("would remove {} (use --yes), keeping shared pixiu.toml",d.dir.display())},
-        Action::Completions{shell}=>clap_complete::generate(shell,&mut Args::command(),"pixiu",&mut std::io::stdout()),
-        Action::Cron{action}=>{
-            let path=d.dir.join("cron");
-            if action=="enable"{save(&path,"17 * * * * pixiu update --all\n")?;}
-            if action=="disable" && path.exists(){fs::remove_file(&path)?;}
-            print!("{}",read(&path,"disabled\n")?);
+        Action::Start { yes } => println!("{}", d.start(yes)?),
+        Action::Status => println!("{}", d.status()?),
+        Action::Stop => d.stop()?,
+        Action::Restart { yes } => {
+            d.check_wifi(yes)?;
+            d.stop()?;
+            println!("{}", d.start(yes)?);
         }
-        Action::Upgrade{check}=>{
-            println!("pixiu {}",env!("CARGO_PKG_VERSION"));
-            if check{println!("https://github.com/cute-rui/Pixiu/releases");}
+        Action::Log => {
+            if d.dir.join("mihomo.log").exists() {
+                print!("{}", d.logs()?)
+            } else {
+                println!("no log yet")
+            }
         }
-        Action::Netbird{args}=>std::process::exit(Command::new(&settings.netbird_binary).args(args).status()?.code().unwrap_or(1)),
-        Action::Import=>d.apply(&Profile::parse(&stdin()?)?)?,
-        Action::Nodes=>println!("{}",d.profile()?.nodes()),
-        Action::Select{group,node}=>d.select(&group,&node)?,
-        Action::Section{key,set}=>{
-            let mut p=d.profile()?;
-            if set {p.change(&key,stdin()?.trim())?;d.apply(&p)?;}else{print!("{}",p.section(&key)?);}
+        Action::Proxy { action } => {
+            if action == "unset" {
+                println!("unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY")
+            } else {
+                let profile = d.profile()?;
+                let port = profile.0["mixed-port"]
+                    .as_u64()
+                    .filter(|n| (1..=65535).contains(n))
+                    .ok_or_else(|| anyhow::anyhow!("mixed-port is not enabled"))?;
+                println!(
+                    "export http_proxy=http://127.0.0.1:{port}\nexport https_proxy=http://127.0.0.1:{port}\nexport all_proxy=socks5://127.0.0.1:{port}"
+                );
+            }
         }
-        Action::Connections=>println!("{}",d.api("GET","/connections",None)?),
-        Action::Add{kind,name,address,user}=>{
-            let mut p=d.profile()?;
-            p.add(&kind,&name,&address,&user,stdin()?.trim_end_matches(['\n','\r']))?;
+        Action::Uninstall { yes } => {
+            if yes {
+                d.stop()?;
+                fs::remove_dir_all(&d.dir)?;
+            } else {
+                println!(
+                    "would remove {} (use --yes), keeping shared pixiu.toml",
+                    d.dir.display()
+                )
+            }
+        }
+        Action::Completions { shell } => {
+            clap_complete::generate(shell, &mut Args::command(), "pixiu", &mut std::io::stdout())
+        }
+        Action::Cron { action } => {
+            let path = d.dir.join("cron");
+            if action == "enable" {
+                save(&path, "17 * * * * pixiu update --all\n")?;
+            }
+            if action == "disable" && path.exists() {
+                fs::remove_file(&path)?;
+            }
+            print!("{}", read(&path, "disabled\n")?);
+        }
+        Action::Upgrade { check } => {
+            println!("pixiu {}", env!("CARGO_PKG_VERSION"));
+            if check {
+                println!("https://github.com/cute-rui/Pixiu/releases");
+            }
+        }
+        Action::Netbird { args } => std::process::exit(
+            Command::new(&settings.netbird_binary)
+                .args(args)
+                .status()?
+                .code()
+                .unwrap_or(1),
+        ),
+        Action::Import => d.apply(&Profile::parse(&stdin()?)?)?,
+        Action::Nodes => println!("{}", d.profile()?.nodes()),
+        Action::Select { group, node } => d.select(&group, &node)?,
+        Action::Section { key, set } => {
+            let mut p = d.profile()?;
+            if set {
+                p.change(&key, stdin()?.trim())?;
+                d.apply(&p)?;
+            } else {
+                print!("{}", p.section(&key)?);
+            }
+        }
+        Action::Connections => println!("{}", d.api("GET", "/connections", None)?),
+        Action::Add {
+            kind,
+            name,
+            address,
+            user,
+        } => {
+            let mut p = d.profile()?;
+            p.add(
+                &kind,
+                &name,
+                &address,
+                &user,
+                stdin()?.trim_end_matches(['\n', '\r']),
+            )?;
             d.apply(&p)?;
         }
     }
     Ok(())
 }
 #[test]
-fn arguments(){
+fn arguments() {
     Args::command().debug_assert();
-    for args in ["start --yes","proxy unset","cron enable","completions fish","netbird status --json","nb up --management-url https://example.org","update --all","section dns --set"]{
-        assert!(Args::try_parse_from(std::iter::once("pixiu").chain(args.split_whitespace())).is_ok(),"{args}");
+    for args in [
+        "start --yes",
+        "proxy unset",
+        "cron enable",
+        "completions fish",
+        "netbird status --json",
+        "nb up --management-url https://example.org",
+        "update --all",
+        "section dns --set",
+    ] {
+        assert!(
+            Args::try_parse_from(std::iter::once("pixiu").chain(args.split_whitespace())).is_ok(),
+            "{args}"
+        );
     }
 }

@@ -8,3 +8,8 @@ import "github.com/netbirdio/netbird/client/pixiu"
 func (c *Client) PixiuApplyProfile(yaml string) (string, error) {
 	return pixiu.ApplyProfile([]byte(yaml))
 }
+
+// PixiuNativeControl routes the shared operations through the existing client.
+func (c *Client) PixiuNativeControl(op, arg string) (string, error) {
+	return PixiuControl(op, arg)
+}
