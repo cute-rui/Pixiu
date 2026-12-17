@@ -6,7 +6,7 @@ Native Shell 0.10 renders one Rust UI on Linux, Windows, macOS, Android and iOS.
 
 Download the artifact for your system from the **native** workflow. On Unix extract the inner tarball too so the executable bits are preserved. Start `pixiu-ui` in the same environment as the CLI. Linux requires GTK 4.14 or newer and a CJK font for the Chinese UI. The macOS and Windows binaries are unsigned.
 
-Install the official NetBird client including its service and Mihomo. Make `netbird`, `netbird-ui` and `mihomo` available on PATH, or set `netbird_binary` and `mihomo_binary` in the shared `pixiu.toml`. On macOS install NetBird.app. The desktop app runs with your privileges. For proxy-only operation turn off `tun.enable` before starting Mihomo. TUN mode requires the appropriate OS network privileges. Avoid running two clients on the same ports.
+Install the official NetBird client including its service and Mihomo. Make `netbird`, `netbird-ui` and `mihomo` available on PATH, or set `netbird_binary` and `mihomo_binary` in the shared `pixiu.toml`. On macOS install NetBird.app. The desktop app runs with your privileges. Its tray menu controls both services and can bring the window to the front. Quitting the UI leaves running services alone. For proxy-only operation turn off `tun.enable` before starting Mihomo. TUN mode requires the appropriate OS network privileges. Avoid running two clients on the same ports.
 
 Android's debug APK uses the test application ID `io.netbird.client` with arm64-v8a and x86_64 libraries. It may conflict with an existing installation with that ID. Use a separate device or emulator instead of uninstalling an existing VPN profile. The iOS artifact is an arm64 simulator app. A simulator cannot validate a real packet tunnel. App Store distribution, signing, entitlements and device provisioning are separate from these builds.
 
@@ -31,6 +31,9 @@ pixiu import < profile.yaml
 pixiu section dns
 pixiu section rules --set < rules.yaml
 pixiu nodes
+pixiu save work
+pixiu profiles
+pixiu restore work
 pixiu start
 pixiu select Pixiu West
 pixiu connections

@@ -7,6 +7,8 @@ use std::time::Duration;
 #[cfg(target_os = "ios")]
 mod ios;
 mod port;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod tray;
 #[cfg(target_os = "android")]
 nsh::main!(mobile_root());
 
@@ -174,6 +176,8 @@ pub fn App() -> impl IntoElement {
 
 fn shell() -> impl IntoElement {
     let state = State::new();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    tray::install(state);
     spawn(async move {
         state.call("load", "");
         loop {
@@ -607,6 +611,7 @@ fn nodes(s: State) -> AnyElement {
     let user = signal(String::new());
     let secret = signal(String::new());
     let kind = signal("ss".to_owned());
+    let preset = signal(String::new());
     view()
         .gap_3()
         .child(title("订阅与出口"))
@@ -708,6 +713,27 @@ fn nodes(s: State) -> AnyElement {
             });
             secret.set(String::new());
         })]))
+        .child((!PHONE).then(|| {
+            view()
+                .gap_3()
+                .child(title("本地配置"))
+                .child(note("按名称另存当前配置。切换前请先另存要保留的修改。"))
+                .child(field(preset, "配置名称", false))
+                .child(actions(vec![
+                    action("另存", false, move || {
+                        s.call("save-profile", &preset.get_untracked())
+                    }),
+                    action("列出", false, move || s.call("list-profiles", "")),
+                    action("切换", true, move || {
+                        s.call("restore", &preset.get_untracked())
+                    }),
+                ]))
+                .child(
+                    text(move || s.output.get())
+                        .text_color(rgb(INK))
+                        .selectable(true),
+                )
+        }))
         .into_element()
 }
 fn policy(s: State) -> AnyElement {

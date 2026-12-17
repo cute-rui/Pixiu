@@ -67,6 +67,16 @@ enum Action {
     /// Read a YAML profile from stdin.
     Import,
     Nodes,
+    /// List named local Mihomo profiles.
+    Profiles,
+    /// Save the current profile under a new name.
+    Save {
+        name: String,
+    },
+    /// Apply a previously saved profile, including to a running core.
+    Restore {
+        name: String,
+    },
     Discover,
     Select {
         group: String,
@@ -203,6 +213,11 @@ fn main() -> Result<()> {
                 .unwrap_or(1),
         ),
         Action::Import => d.apply(&Profile::parse(&stdin()?)?)?,
+        Action::Profiles => println!("{}", d.snapshots()?.join("\n")),
+        Action::Save { name } => d.snapshot(&name)?,
+        Action::Restore { name } => {
+            d.restore(&name)?;
+        }
         Action::Discover => println!("{}", d.discover()?),
         Action::Nodes => println!("{}", d.profile()?.nodes()),
         Action::Select { group, node } => d.select(&group, &node)?,

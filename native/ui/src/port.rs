@@ -67,6 +67,18 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             return Ok(json!({"message":"黑名单已保存"}));
         }
         "discover" => return Ok(json!({"url":d.discover()?,"message":"已发现地址，确认后导入"})),
+        "save-profile" | "list-profiles" => {
+            if op == "save-profile" {
+                d.snapshot(arg)?;
+            }
+            return Ok(
+                json!({"output":d.snapshots()?.join("\n"), "message":if op == "save-profile" { "配置已另存" } else { "本地配置" }}),
+            );
+        }
+        "restore" => {
+            let p = d.restore(arg)?;
+            return Ok(json!({"profile":p.yaml()?,"message":"已应用本地配置","selected":""}));
+        }
         "apply" | "subscribe" => {
             let p = Profile::parse(&if op == "apply" {
                 arg.to_owned()

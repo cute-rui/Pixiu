@@ -157,6 +157,55 @@ impl Desktop {
     pub fn profile(&self) -> Result<Profile> {
         Profile::parse(&read(&self.profile_path(), DEFAULT)?)
     }
+    fn snapshot_path(&self, name: &str) -> Result<PathBuf> {
+        ensure!(
+            !name.is_empty()
+                && name.len() <= 96
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-')),
+            "配置名仅支持文字、数字、下划线与短横线"
+        );
+        Ok(self
+            .dir
+            .join("profiles")
+            .join(format!("profile-{name}.yaml")))
+    }
+    pub fn snapshots(&self) -> Result<Vec<String>> {
+        let folder = self.dir.join("profiles");
+        if !folder.exists() {
+            return Ok(Vec::new());
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                if let Some(name) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.strip_prefix("profile-"))
+                    .and_then(|s| s.strip_suffix(".yaml"))
+                {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+    pub fn snapshot(&self, name: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        let path = self.snapshot_path(name)?;
+        ensure!(!path.exists(), "同名配置已存在");
+        save(&path, &self.profile()?.yaml()?)
+    }
+    pub fn restore(&self, name: &str) -> Result<Profile> {
+        let path = self.snapshot_path(name)?;
+        ensure!(fs::symlink_metadata(&path)?.is_file(), "配置文件无效");
+        let saved = Profile::parse(&fs::read_to_string(path)?)?;
+        self.apply(&saved)?;
+        Ok(saved)
+    }
     pub fn init(&self) -> Result<()> {
         if !self.config.exists() {
             save(&self.config, &toml::to_string_pretty(&self.settings)?)?;
@@ -504,4 +553,20 @@ fn wifi_guard() {
     assert!(allowed(Some("guest"), &list, true));
     assert!(allowed(None, &list, false));
     assert!(allowed(Some("other"), &list, false));
+}
+
+#[test]
+fn snapshots_are_named_and_never_overwrite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = Desktop {
+        dir: tmp.path().into(),
+        config: tmp.path().join("settings"),
+        settings: Config::default(),
+    };
+    assert!(d.snapshots().unwrap().is_empty());
+    assert!(d.snapshot("../outside").is_err());
+    assert!(d.snapshot("").is_err());
+    d.snapshot("公司-1").unwrap();
+    assert!(d.snapshot("公司-1").is_err());
+    assert_eq!(d.snapshots().unwrap(), ["公司-1"]);
 }

@@ -14,6 +14,9 @@ echo 'test' | pixiu add ss West 127.0.0.1:20101 --user aes-128-gcm
 echo '' | pixiu add s5 Local 127.0.0.1:20102
 echo '' | pixiu add http East 127.0.0.1:20103
 pixiu nodes | grep -q socks5
+pixiu save baseline
+pixiu profiles | grep -q baseline
+if pixiu save baseline; then exit 1; fi
 trap 'pixiu stop' EXIT
 echo "Check process identity, live controls and reload"
 pixiu start
@@ -23,6 +26,8 @@ pixiu connections | grep -q downloadTotal
 python3 cli/traffic.py
 echo 'direct' | pixiu section mode --set
 pixiu section mode | grep -q direct
+pixiu restore baseline
+pixiu section mode | grep -q rule
 echo "Check graceful exit"
 pixiu stop
 pixiu status | grep -q stopped
