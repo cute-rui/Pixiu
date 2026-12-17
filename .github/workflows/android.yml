@@ -3,7 +3,7 @@ name: android
 # Pushes to main are built by prerelease.yml so each commit is packaged once.
 # Pull requests, other branches, and manual runs still build and upload one
 # signed release APK per ABI. There is no universal APK and no AAB.
-# After assembleRelease, jarsigner writes a stored v1 signature. v2 and v3
+# After assembleRelease, store jarsigner’s v1 entries uncompressed. v2 and v3
 # are inserted without rewriting ZIP entries, so META-INF/*.SF stays stored.
 # Gradle can leave a split with only a v2 signature, which has no JAR certificate.
 #

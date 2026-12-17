@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # Sign each per-ABI release APK with the existing release keystore.
 #
-# Android's installer reports "the package contains no certificates" unless
-# the JAR certificate is stored, MANIFEST.MF is the first ZIP entry, no entry
-# uses a data descriptor, and a v2 block sits on a 4096-byte boundary.
-# apksigner deflates META-INF/*.SF, and with v1 disabled it drops the JAR
-# certificate entirely. jarsigner writes the stored v1 files. The v2 and v3
-# blocks are inserted afterwards without rewriting those entries.
+# Keep the v1 signature files uncompressed, then add v2 and v3 without
+# changing the aligned ZIP entries.
 set -euo pipefail
 
 dest="${1:?apk directory is required}"
@@ -104,174 +100,32 @@ require_scheme() {
   fi
 }
 
-strip_jar_signature() {
-  local src="$1"
-  local dst="$2"
-  python3 - "$src" "$dst" <<'PY'
+# A seekable output lets zipfile write sizes into local headers without
+# data descriptors. JAR digests cover the contents, so storing jarsigner's
+# compressed signature entries before zipalign preserves v1 verification.
+rewrite_jar() {
+  python3 - "$1" "$2" "$3" <<'PY'
 import sys
 import zipfile
 
-src, dst = sys.argv[1], sys.argv[2]
-suffixes = (".SF", ".RSA", ".DSA", ".EC")
+src, dst, mode = sys.argv[1:]
 with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
     for info in zin.infolist():
-        name = info.filename
-        if name == "META-INF/MANIFEST.MF" or (
-            name.startswith("META-INF/") and name.upper().endswith(suffixes)
-        ):
+        name = info.filename.upper()
+        signature = name == "META-INF/MANIFEST.MF" or (
+            name.startswith("META-INF/") and name.count("/") == 1
+            and name.endswith((".SF", ".RSA", ".DSA", ".EC"))
+        )
+        if signature and mode == "strip":
             continue
-        data = zin.read(name)
-        new = zipfile.ZipInfo(filename=name, date_time=info.date_time)
-        new.compress_type = info.compress_type
-        new.external_attr = info.external_attr
-        new.create_system = info.create_system
-        zout.writestr(new, data)
+        data = zin.read(info)
+        info.extra = b""  # zipalign will regenerate padding
+        if signature:
+            info.compress_type = zipfile.ZIP_STORED
+        zout.writestr(info, data)
 PY
 }
 
-# jarsigner sets the ZIP data-descriptor flag. Android then reports that the
-# package has no certificate. Strip the descriptors here and let the following
-# zipalign restore entry alignment. JAR digests cover entry contents, not headers.
-clear_data_descriptors() {
-  python3 - "$1" "$2" <<'PY'
-import struct
-import sys
-
-src, dst = sys.argv[1], sys.argv[2]
-data = open(src, "rb").read()
-
-
-def u16(buf, off):
-    return struct.unpack_from("<H", buf, off)[0]
-
-
-def u32(buf, off):
-    return struct.unpack_from("<I", buf, off)[0]
-
-
-def find_eocd(buf):
-    start = max(0, len(buf) - 22 - 65535)
-    for off in range(len(buf) - 22, start - 1, -1):
-        if buf[off:off + 4] == b"PK\x05\x06":
-            comment = u16(buf, off + 20)
-            if off + 22 + comment == len(buf):
-                return off
-    raise SystemExit("APK has no end of central directory")
-
-
-eocd = find_eocd(data)
-cd_off = u32(data, eocd + 16)
-cd_size = u32(data, eocd + 12)
-count = u16(data, eocd + 10)
-if cd_off + cd_size != eocd:
-    raise SystemExit("descriptors must be cleared before the signing block is added")
-comment = data[eocd + 22:]
-
-recs = []
-pos = cd_off
-for _ in range(count):
-    if data[pos:pos + 4] != b"PK\x01\x02":
-        raise SystemExit("bad central directory")
-    name_len = u16(data, pos + 28)
-    extra_len = u16(data, pos + 30)
-    comment_len = u16(data, pos + 32)
-    body = pos + 46
-    recs.append({
-        "ver_made": u16(data, pos + 4),
-        "ver_need": u16(data, pos + 6),
-        "flag": u16(data, pos + 8),
-        "method": u16(data, pos + 10),
-        "time": u16(data, pos + 12),
-        "date": u16(data, pos + 14),
-        "crc": u32(data, pos + 16),
-        "comp": u32(data, pos + 20),
-        "uncomp": u32(data, pos + 24),
-        "disk": u16(data, pos + 34),
-        "iattr": u16(data, pos + 36),
-        "eattr": u32(data, pos + 38),
-        "lfh": u32(data, pos + 42),
-        "name": data[body:body + name_len],
-        "cd_extra": data[body + name_len:body + name_len + extra_len],
-        "cmt": data[body + name_len + extra_len:body + name_len + extra_len + comment_len],
-    })
-    pos += 46 + name_len + extra_len + comment_len
-if pos != eocd:
-    raise SystemExit("central directory does not end at the EOCD")
-
-out = bytearray()
-for rec in sorted(recs, key=lambda rec: rec["lfh"]):
-    lfh = rec["lfh"]
-    if data[lfh:lfh + 4] != b"PK\x03\x04":
-        raise SystemExit("bad local header")
-    name_len = u16(data, lfh + 26)
-    extra_len = u16(data, lfh + 28)
-    local_name = data[lfh + 30:lfh + 30 + name_len]
-    local_extra = data[lfh + 30 + name_len:lfh + 30 + name_len + extra_len]
-    if local_name != rec["name"]:
-        raise SystemExit("local and central entry names differ")
-    data_off = lfh + 30 + name_len + extra_len
-    end = data_off + rec["comp"]
-    if end > len(data):
-        raise SystemExit("entry extends past the archive")
-    blob = data[data_off:end]
-    flag = u16(data, lfh + 6) & ~8
-    header = struct.pack(
-        "<IHHHHHIIIHH",
-        0x04034B50,
-        u16(data, lfh + 4),
-        flag,
-        u16(data, lfh + 8),
-        u16(data, lfh + 10),
-        u16(data, lfh + 12),
-        rec["crc"],
-        rec["comp"],
-        rec["uncomp"],
-        len(local_name),
-        len(local_extra),
-    )
-    rec["new_lfh"] = len(out)
-    rec["out_flag"] = flag
-    out += header + local_name + local_extra + blob
-
-cd = bytearray()
-for rec in recs:
-    name = rec["name"]
-    extra = rec["cd_extra"]
-    entry_comment = rec["cmt"]
-    cd += struct.pack(
-        "<IHHHHHHIIIHHHHHII",
-        0x02014B50,
-        rec["ver_made"],
-        rec["ver_need"],
-        rec["out_flag"],
-        rec["method"],
-        rec["time"],
-        rec["date"],
-        rec["crc"],
-        rec["comp"],
-        rec["uncomp"],
-        len(name),
-        len(extra),
-        len(entry_comment),
-        rec["disk"],
-        rec["iattr"],
-        rec["eattr"],
-        rec["new_lfh"],
-    )
-    cd += name + extra + entry_comment
-
-cd_off_out = len(out)
-eocd_out = bytearray(data[eocd:eocd + 22])
-struct.pack_into("<I", eocd_out, 12, len(cd))
-struct.pack_into("<I", eocd_out, 16, cd_off_out)
-open(dst, "wb").write(out + cd + eocd_out + comment)
-PY
-}
-
-# The system installer collects certificates from AndroidManifest.xml. It
-# reports that the package has none when a v1 file is deflated, when any
-# entry has a data descriptor, or when the v2 block was not written by
-# apksigner. This rejects those packages before they are published.
 assert_installer_can_see_certificate() {
   python3 - "$1" <<'PY'
 import struct
@@ -339,7 +193,7 @@ PY
 for abi in "${want[@]}"; do
   apk="${dest}/pixiu-android-${abi}.apk"
   work=$(mktemp -d)
-  strip_jar_signature "${apk}" "${work}/stripped.apk"
+  rewrite_jar "${apk}" "${work}/stripped.apk" strip
   "${zipalign}" -f -p 4 "${work}/stripped.apk" "${work}/aligned.apk"
   "${jarsigner}" \
     -sigalg SHA256withRSA \
@@ -350,7 +204,7 @@ for abi in "${want[@]}"; do
     -signedjar "${work}/v1.apk" \
     "${work}/aligned.apk" \
     "${ANDROID_KEY_ALIAS}"
-  clear_data_descriptors "${work}/v1.apk" "${work}/v1clean.apk"
+  rewrite_jar "${work}/v1.apk" "${work}/v1clean.apk" store
   "${zipalign}" -f -p 4 "${work}/v1clean.apk" "${work}/v1aligned.apk"
   min_sdk=$("${aapt}" dump badging "${work}/v1clean.apk" | sed -n "s/.*sdkVersion:'\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)
   if [ -z "${min_sdk}" ]; then

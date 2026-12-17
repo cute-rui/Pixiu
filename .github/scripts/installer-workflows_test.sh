@@ -438,7 +438,17 @@ for arg in "$@"; do
     src=$arg
   fi
 done
-cp "$src" "$signed"
+# JDK 17 jarsigner deflates all three signature entries.
+python3 - "$src" "$signed" <<'PYZIP'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as apk:
+    apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+    apk.writestr("META-INF/PIXIU.SF", "Signature-Version: 1.0\n")
+    apk.writestr("META-INF/PIXIU.RSA", b"certificate")
+    for info in src.infolist():
+        apk.writestr(info, src.read(info))
+PYZIP
 EOF
 cat >"$tmp/aapt" <<'EOF'
 #!/bin/sh
@@ -451,19 +461,11 @@ EOF
 cat >"$tmp/java" <<'EOF'
 #!/bin/sh
 # args: -cp <classpath> AddApkSigningBlock <input> <output> ...
-python3 - "$5" <<'PY'
-import io
+python3 - "$5" "$4" <<'PY'
 import struct
 import sys
-import zipfile
 
-raw = io.BytesIO()
-with zipfile.ZipFile(raw, "w") as apk:
-    apk.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
-    apk.writestr("META-INF/PIXIU.SF", "Signature-Version: 1.0\n")
-    apk.writestr("META-INF/PIXIU.RSA", b"\x30\x03\x02\x01\x00")
-    apk.writestr("AndroidManifest.xml", b"<manifest/>")
-data = raw.getvalue()
+data = open(sys.argv[2], "rb").read()
 eocd = data.rfind(b"PK\x05\x06")
 cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
 cd_size = struct.unpack_from("<I", data, eocd + 12)[0]

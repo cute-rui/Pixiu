@@ -244,13 +244,19 @@ public class SjcExitTest {
         // executeShellCommand splits on whitespace and does not start a shell.
         // nc is present and wget is not. One sh -c argument holds the pipeline;
         // ${sp} is a single space so the source itself has no whitespace.
+        // Only DNS uses the private alias. The HTTP virtual host is httpbin.org.
+        // toybox nc half-closes TCP at stdin EOF. Keep the write side open
+        // while the exit relays the response, then bound the remaining wait.
         String script = "sp=${IFS%\"${IFS#?}\"};"
-                + "printf${sp}'GET\\040/anything/" + token
-                + "\\040HTTP/1.0\\r\\nHost:probe.pixiu.test\\r\\nConnection:close\\r\\n\\r\\n'"
-                + "|toybox${sp}nc${sp}-w${sp}20${sp}probe.pixiu.test${sp}80;"
+                + "(printf${sp}'GET\\040/anything/" + token
+                + "\\040HTTP/1.0\\r\\nHost:httpbin.org\\r\\nConnection:close\\r\\n\\r\\n'"
+                + ";sleep${sp}5)"
+                + "|toybox${sp}nc${sp}-w${sp}10${sp}-q${sp}10${sp}probe.pixiu.test${sp}80;"
                 + "echo${sp}EXIT:$?";
         String out = harness.shell("sh -c " + script);
-        if (out.contains("HTTP/")) {
+        if (out.trim().equals("EXIT:0")) {
+            lastProbeKind = "shell-eof";
+        } else if (out.contains("HTTP/")) {
             lastProbeKind = "shell-http";
         } else if (out.isEmpty()) {
             lastProbeKind = "shell-empty";
@@ -281,10 +287,10 @@ public class SjcExitTest {
             logs = "";
         }
         boolean port = logs.contains(":8388");
-        if (port && logs.contains("stay in tunnel")) {
+        if (logs.contains(":8388 stay in tunnel")) {
             return "dial=stay " + flowNote(logs);
         }
-        if (port && logs.contains("protected")) {
+        if (logs.contains(":8388 protected")) {
             return "dial=protected";
         }
         if (logs.contains("i/o timeout")) {
@@ -304,8 +310,17 @@ public class SjcExitTest {
 
     private static String flowNote(String logs) {
         String flow = logs.contains("[TCP]") ? "flow=yes" : "flow=no";
-        String http = (logs.contains(":80 ") || logs.contains(":80\n")) ? "http=yes" : "http=no";
-        String via = logs.contains("using sjc") ? "via=sjc" : "via=other";
+        String http = "http=no";
+        String via = "via=other";
+        for (String line : logs.split("\n")) {
+            if (line.contains("[TCP]") && line.contains(":80 ")) {
+                http = "http=yes";
+                if (line.endsWith(" using sjc") || line.endsWith(" using Proxy[sjc]")) {
+                    via = "via=sjc";
+                    break;
+                }
+            }
+        }
         flow = flow + " " + http + " " + via;
         String err = "err=none";
         if (logs.contains("i/o timeout")) {
