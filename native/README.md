@@ -4,6 +4,8 @@ Native Shell 0.10 renders one Rust UI on Linux, Windows, macOS, Android and iOS.
 
 ## Trying a CI build
 
+The [NSH prerelease](https://github.com/cute-rui/Pixiu/releases/tag/nsh-prerelease) tracks native builds on `feature/nsh-rust`. Desktop archives include the UI and CLI. Android release splits use the Pixiu signing key and application ID (`io.github.cute_rui.pixiu`), so installing one may replace the main build. Choose arm64-v8a for most phones or x86_64 for an emulator. The debug APK remains a separate Actions artifact. Check the linked run for smoke test results.
+
 Download the artifact for your system from the **native** workflow. On Unix extract the inner tarball too so the executable bits are preserved. Start `pixiu-ui` in the same environment as the CLI. Linux requires GTK 4.14 or newer and a CJK font for the Chinese UI. The macOS and Windows binaries are unsigned.
 
 Install the official NetBird client including its service and Mihomo. Make `netbird`, `netbird-ui` and `mihomo` available on PATH, or set `netbird_binary` and `mihomo_binary` in the shared `pixiu.toml`. On macOS install NetBird.app. The desktop app runs with your privileges. Its tray menu controls both services and can bring the window to the front. Quitting the UI leaves running services alone. For proxy-only operation turn off `tun.enable` before starting Mihomo. TUN mode requires the appropriate OS network privileges. Avoid running two clients on the same ports.

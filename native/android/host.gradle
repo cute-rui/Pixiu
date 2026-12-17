@@ -4,11 +4,19 @@ gradle.beforeProject { p ->
         p.pluginManager.withPlugin('com.android.application') {
             p.androidComponents.finalizeDsl { dsl ->
                 def host = new File(p.rootDir, '../native/android')
-                def debug = dsl.sourceSets.getByName('debug')
-                debug.manifest.srcFile(new File(host,'AndroidManifest.xml'))
-                debug.java.srcDirs(new File(host,'java'),System.getenv('NSH_JAVA'))
-                debug.jniLibs.srcDir(System.getenv('PIXIU_LIBS'))
-                dsl.defaultConfig.ndk.abiFilters.addAll(['arm64-v8a','x86_64'])
+                def release = p.gradle.startParameter.taskNames.any { it.contains('Release') }
+                def variant = dsl.sourceSets.getByName(release ? 'release' : 'debug')
+                variant.manifest.srcFile(new File(host,'AndroidManifest.xml'))
+                variant.java.srcDirs(new File(host,'java'),System.getenv('NSH_JAVA'))
+                variant.jniLibs.srcDir(System.getenv('PIXIU_LIBS'))
+                if (release) {
+                    // Sign the two unsigned splits in CI after Gradle exits.
+                    dsl.buildTypes.getByName('release').signingConfig = null
+                    dsl.splits.abi.reset()
+                    dsl.splits.abi.include('arm64-v8a', 'x86_64')
+                } else {
+                    dsl.defaultConfig.ndk.abiFilters.addAll(['arm64-v8a','x86_64'])
+                }
                 dsl.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
                 dsl.compileOptions.targetCompatibility = JavaVersion.VERSION_17
             }

@@ -57,6 +57,9 @@ if [ -z "${jarsigner}" ] || [ ! -x "${jarsigner}" ]; then
 fi
 
 want=(arm64-v8a armeabi-v7a x86_64 x86)
+if [[ "${2:-}" == --nsh ]]; then
+  want=(arm64-v8a x86_64)
+fi
 shopt -s nullglob
 found=("${dest}"/pixiu-android-*.apk)
 if [ "${#found[@]}" -eq 0 ]; then

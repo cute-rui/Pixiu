@@ -164,6 +164,44 @@ jobs:
           name: pixiu-android-native
           path: android-client/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Build unsigned Native Shell release splits
+        if: &publish_nsh >-
+          github.ref == 'refs/heads/feature/nsh-rust' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          NETBIRD_APPLICATION_ID: io.github.cute_rui.pixiu
+          PIXIU_LIBS: ${{ runner.temp }}/native-libs
+          NSH_JAVA: ${{ github.workspace }}/nsh-source/crates/nsh-platform-android/java
+        working-directory: android-client
+        run: bash gradlew --no-daemon -I "$GITHUB_WORKSPACE/native/android/host.gradle" :app:assembleRelease
+      - name: Sign and verify both NSH APKs
+        if: *publish_nsh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir signed
+          for abi in arm64-v8a x86_64; do
+            apk="android-client/app/build/outputs/apk/release/app-$abi-release-unsigned.apk"
+            unzip -p "$apk" "lib/$abi/libnsh.so" > /dev/null
+            cp "$apk" "signed/pixiu-android-$abi.apk"
+          done
+          ANDROID_KEYSTORE_FILE=$(mktemp)
+          export ANDROID_KEYSTORE_FILE
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          export APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          bash .github/scripts/sign-android-apks.sh signed --nsh
+      - uses: actions/upload-artifact@v4
+        if: *publish_nsh
+        with:
+          name: pixiu-nsh-signed
+          path: signed/*.apk
+          if-no-files-found: error
+          compression-level: 0
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -176,3 +214,70 @@ jobs:
         with:
           name: android-screenshot
           path: native-android*.png
+
+  prerelease:
+    name: Publish NSH prerelease
+    needs: [desktop, ios, android]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/feature/nsh-rust' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: pixiu-nsh-prerelease
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pixiu-*
+          path: artifacts
+      - name: Stage available native builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for os in ubuntu-24.04 macos-15; do
+            archive="artifacts/pixiu-native-$os/target/debug/pixiu-native.tar.gz"
+            if [[ -f "$archive" ]]; then
+              cp "$archive" "dist/pixiu-native-$os.tar.gz"
+            fi
+          done
+          windows=artifacts/pixiu-native-windows-latest/target/debug
+          if [[ -d "$windows" ]]; then
+            zip -j -MM dist/pixiu-native-windows.zip "$windows/pixiu.exe" "$windows/pixiu-ui.exe"
+          fi
+          if [[ -d artifacts/pixiu-nsh-signed ]]; then
+            cp artifacts/pixiu-nsh-signed/pixiu-android-{arm64-v8a,x86_64}.apk dist/
+          fi
+          if [[ -f artifacts/pixiu-ios-simulator/Pixiu-simulator.zip ]]; then
+            cp artifacts/pixiu-ios-simulator/Pixiu-simulator.zip dist/
+          fi
+          ls dist/* >/dev/null
+      - name: Publish rolling NSH builds
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=nsh-prerelease
+          tip=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded build $GITHUB_SHA"
+            exit 0
+          fi
+
+          if current=$(gh release view "$tag" --json targetCommitish,isPrerelease --jq 'select(.isPrerelease) | .targetCommitish'); then
+            [[ -n "$current" ]] || { echo "Refusing to replace a stable release"; exit 1; }
+            if [[ "$current" == "$GITHUB_SHA" ]]; then
+              gh release upload "$tag" --clobber dist/*
+              exit 0
+            fi
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Pixiu NSH prerelease ${GITHUB_SHA:0:12}" \
+            --notes "Native Shell development builds from $GITHUB_REF_NAME at $GITHUB_SHA.
+          Desktop archives contain the debug UI and CLI. Android release APKs use the Pixiu signing key. iOS is for the arm64 simulator only.
+          Some platforms may be missing or have failed smoke tests. Check $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID for results." \
+            dist/*
