@@ -28,13 +28,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev xvfb xdotool imagemagick fonts-noto-cjk
       - name: Test shared policy and CLI
         working-directory: native
-        run: cargo test -p pixiu-core -p pixiu
+        run: cargo test --locked -p pixiu-core -p pixiu
       - name: Test Native Shell
         working-directory: native
-        run: cargo test -p pixiu-ui
+        run: cargo test --locked -p pixiu-ui
       - name: Build native binaries
         working-directory: native
-        run: cargo build --bins
+        run: cargo build --locked --bins
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -99,6 +99,14 @@ jobs:
           name: pixiu-ios-simulator
           path: Pixiu-simulator.zip
           if-no-files-found: error
+      - name: Launch the SwiftUI host and wait for Rust
+        run: bash native/ios/smoke.sh
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshot
+          path: native-ios.png
   android:
     env:
       NETBIRD_APPLICATION_ID: io.netbird.client
@@ -156,6 +164,7 @@ jobs:
           disable-animations: true
           script: bash native/android/smoke.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: android-screenshot
-          path: native-android.png
+          path: native-android*.png

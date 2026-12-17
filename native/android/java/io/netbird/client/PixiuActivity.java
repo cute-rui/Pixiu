@@ -37,6 +37,9 @@ public final class PixiuActivity extends MainActivity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         registerServiceStateListener(listener);
+        // Hide the covered activity from TalkBack, not from its VPN lifecycle.
+        ViewGroup content = findViewById(android.R.id.content);
+        content.getChildAt(0).setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         surface = new NshView(this);
         surface.handle("pixiu", this::handle);
         addContentView(surface,new ViewGroup.LayoutParams(-1,-1));

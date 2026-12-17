@@ -57,6 +57,9 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     "engine":selected.isEmpty ? "未指定" : selected,"peers":["details":peers]]
                 var result: [String:Any] = ["status":status,"selected":selected]
                 if op == "load" {
+                    #if targetEnvironment(simulator)
+                    NSLog("Pixiu: Rust dashboard requested host state")
+                    #endif
                     let prefs=UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)
                     result["profile"] = yaml
                     result["wifi"] = prefs?.string(forKey:GlobalConstants.keyWifiBlacklist) ?? ""

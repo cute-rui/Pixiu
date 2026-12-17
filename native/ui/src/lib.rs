@@ -8,7 +8,22 @@ use std::time::Duration;
 mod ios;
 mod port;
 #[cfg(target_os = "android")]
-nsh::main!(nsh::Root::of::<App>());
+nsh::main!(mobile_root());
+
+// Embedded hosts bypass the nsh packager. Apply the very same declaration
+// here, otherwise the engine denies even a handler the host has registered.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+fn mobile_root() -> nsh_core::element::Root {
+    let manifest: Value = serde_json::from_str(include_str!("../nsh.json")).expect("nsh.json");
+    let access = nsh_core::access::Capabilities::from_json(&manifest["capabilities"])
+        .expect("invalid NSH capabilities");
+    nsh_core::element::Root::of::<App>().capabilities(access)
+}
+
+#[test]
+fn mobile_host_has_only_the_pixiu_handler() {
+    assert_eq!(mobile_root().capabilities_ref().unwrap().host, ["pixiu"]);
+}
 
 #[native_module("pixiu/native")]
 fn native(registry: &mut Registry) {
@@ -229,7 +244,8 @@ fn shell() -> impl IntoElement {
                                 .py(px(10.))
                                 .rounded(px(7.))
                                 .items_center()
-                                .style_when(wide, |v| v.items_start().py_3())
+                                .style_when(|| !wide(), |v| v.w(relative(0.234)).flex_grow(1.0))
+                                .style_when(wide, |v| v.items_start().py_3().w(relative(1.)))
                                 .style_when(active, |v| v.bg(rgb(0x244865)))
                                 .active(|s| s.opacity(0.6))
                                 .on_press(move || state.go(i))
@@ -382,7 +398,15 @@ fn display(v: &Value) -> String {
         .to_owned()
 }
 fn overview(s: State) -> AnyElement {
-    let address = move || s.status.with(|v| display(&v["netbirdIp"]));
+    let address = move || {
+        s.status.with(|v| {
+            v["netbirdIp"]
+                .as_str()
+                .filter(|ip| !ip.is_empty())
+                .unwrap_or("尚未连接")
+                .to_owned()
+        })
+    };
     view()
         .gap_4()
         .child(
@@ -410,8 +434,12 @@ fn overview(s: State) -> AnyElement {
                     text(move || {
                         s.status.with(|v| {
                             format!(
-                                "{}   /   {} 台设备",
-                                display(&v["fqdn"]),
+                                "{}{} 台设备",
+                                v["fqdn"]
+                                    .as_str()
+                                    .filter(|s| !s.is_empty())
+                                    .map(|name| format!("{name}   /   "))
+                                    .unwrap_or_default(),
                                 v["peers"]["details"].as_array().map_or(0, Vec::len)
                             )
                         })
@@ -442,7 +470,11 @@ fn overview(s: State) -> AnyElement {
                     text(move || {
                         format!(
                             "公网    ───    Mihomo    /    {}",
-                            s.status.with(|v| display(&v["engine"]))
+                            s.status.with(|v| match v["engine"].as_str() {
+                                Some("stopped") => "已停止".into(),
+                                Some(info) if info.starts_with("running ") => "运行中".into(),
+                                _ => display(&v["engine"]),
+                            })
                         )
                     })
                     .text_color(rgb(INK))
@@ -451,7 +483,7 @@ fn overview(s: State) -> AnyElement {
                 .child(
                     text(move || {
                         format!(
-                            "出口请求    {}",
+                            "当前出口    {}",
                             s.selected.with(|v| if v.is_empty() {
                                 "未指定".to_owned()
                             } else {

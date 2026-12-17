@@ -1,6 +1,6 @@
 //! The view and pending replies each have one owner in the Swift coordinator.
 use nsh_engine::HostCall;
-use nsh_platform_ios::{AppView, Root};
+use nsh_platform_ios::AppView;
 use objc2::MainThreadMarker;
 use objc2_core_foundation::CGRect;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -16,7 +16,7 @@ pub extern "C" fn pixiuNew(
         let msg = CString::new(call.take_data().to_string()).unwrap_or_default();
         handler(id, msg.as_ptr(), Box::into_raw(Box::new(call)));
     });
-    view.run(Root::of::<crate::App>());
+    view.run(crate::mobile_root());
     Box::into_raw(Box::new(view))
 }
 

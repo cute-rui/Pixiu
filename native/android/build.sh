@@ -12,7 +12,7 @@ for target in x86_64-linux-android aarch64-linux-android; do
   t=${target//-/_}
   export "CARGO_TARGET_${t^^}_LINKER=${target}26-clang"
   export "CC_$t=${target}26-clang" "AR_$t=llvm-ar"
-  cargo rustc --target "$target" -p pixiu-ui --lib --crate-type cdylib -- -C link-arg=-Wl,-z,max-page-size=16384
+  cargo rustc --locked --target "$target" -p pixiu-ui --lib --crate-type cdylib -- -C link-arg=-Wl,-z,max-page-size=16384
   mkdir -p "$PIXIU_LIBS/$abi"
   llvm-strip -o "$PIXIU_LIBS/$abi/libnsh.so" "target/$target/debug/libpixiu_ui.so"
 done
