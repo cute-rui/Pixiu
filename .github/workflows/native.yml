@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pixiu-native-${{ matrix.os }}
-          path: native/target/dist/*
+          path: ${{ runner.temp }}/pixiu-distribution/dist/*
           if-no-files-found: error
           compression-level: 0
   ios:

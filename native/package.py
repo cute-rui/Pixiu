@@ -1,5 +1,6 @@
 """Package the two Rust binaries and only the pinned upstream CLI/daemon executables."""
 import gzip
+import os
 import hashlib
 import platform
 import plistlib
@@ -22,7 +23,7 @@ checksums = {
                       "00549b347d8e124600e46cac67d59293358454f465e9d86d2511567da56b7029"),
 }
 nb_digest, mh_digest = checksums[target]
-base = Path("target")
+base = Path(os.environ["RUNNER_TEMP"]) / "pixiu-distribution"
 root = base / "package" / "Pixiu"
 exe = root
 suffix = ".exe" if system == "windows" else ""
@@ -30,7 +31,7 @@ if system == "darwin":
     exe = root / "Pixiu.app/Contents/MacOS"
 exe.mkdir(parents=True)
 for name in ("pixiu-ui", "pixiu"):
-    shutil.copy2(base / "release" / (name+suffix), exe)
+    shutil.copy2(Path("target") / "release" / (name+suffix), exe)
 
 def fetch(url, filename, digest):
     path = base / filename

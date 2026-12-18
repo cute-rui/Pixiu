@@ -3,7 +3,7 @@
 set -euo pipefail
 export XDG_CONFIG_HOME="$RUNNER_TEMP/cli-smoke"
 mkdir -p "$XDG_CONFIG_HOME"
-export PATH="$PWD/target/package/Pixiu:$PATH"
+export PATH="$RUNNER_TEMP/pixiu-distribution/package/Pixiu:$PATH"
 pixiu init --yes
 echo 'enable: false' | pixiu section tun --set
 echo 'test' | pixiu add ss West 127.0.0.1:20101 --user aes-128-gcm
