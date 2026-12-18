@@ -82,10 +82,9 @@ fn nodes(s: State) -> AnyElement {
             let exit = s.netbird_exit();
             let active = exit.is_some() || s.running();
             let name = s.selected.get();
-            let notice = s.status.get()["exitNotice"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned();
+            let notice = s
+                .status
+                .with(|v| v["exitNotice"].as_str().unwrap_or_default().to_owned());
             let detail = if let Some(route) = &exit {
                 format!("NetBird  ·  {route}")
             } else if !notice.is_empty() {
@@ -226,11 +225,6 @@ fn mihomo_nodes(s: State) -> AnyElement {
                     Ok(Value::Array(items)) => items,
                     _ => Vec::new(),
                 });
-            let selected = if s.netbird_exit().is_some() {
-                String::new()
-            } else {
-                s.selected.get()
-            };
             if entries.is_empty() {
                 return card()
                     .child(empty("nodes", "还没有节点", "支持 SS、SOCKS5 和 HTTP。"))
@@ -249,6 +243,11 @@ fn mihomo_nodes(s: State) -> AnyElement {
                 .child(title(format!("可用节点   {}", entries.len())))
                 .child((entries.len() > 6).then(|| field(s.query, "按名称或地址搜索", false)))
                 .child(dynamic(move || {
+                    let selected = if s.netbird_exit().is_some() {
+                        String::new()
+                    } else {
+                        s.selected.get()
+                    };
                     let query = s.query.get().to_lowercase();
                     card().children(
                         entries

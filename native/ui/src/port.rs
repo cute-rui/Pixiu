@@ -98,6 +98,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
     let mut v = json!({});
     let text = match op {
         "load" | "status" | "start" | "stop" | "up" | "down" => {
+            let mut loaded = None;
             match op {
                 "up" => {
                     d.check_wifi(false)?;
@@ -113,7 +114,9 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 }
                 "stop" => d.stop()?,
                 "load" => {
-                    v["profile"] = d.profile()?.yaml()?.into();
+                    let profile = d.profile()?;
+                    v["profile"] = profile.yaml()?.into();
+                    loaded = Some(profile);
                     v["wifi"] = d.settings.wifi_blacklist.join("\n").into();
                     v["url"] = d.settings.remote.clone().into();
                 }
@@ -134,7 +137,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             status["engine"] = d.status()?.into();
             let mut selected = String::new();
             if status["engine"] != "stopped" {
-                if let Ok(p) = d.profile() {
+                if let Some(p) = loaded.or_else(|| d.profile().ok()) {
                     let group = if p.0["mode"].as_str() == Some("global") {
                         Some("GLOBAL")
                     } else {

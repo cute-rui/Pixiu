@@ -110,6 +110,7 @@ func TestRejectedProfileAddresses(t *testing.T) {
 }
 
 func TestDiscoverSkipsBadTargetsAndKeepsOrder(t *testing.T) {
+	calls := make(map[string]int)
 	result := discoverProfile(context.Background(), "https://api.example.com:33073", []string{"8.8.8.8:53"}, nil,
 		func(context.Context, string, []string, ProtectFunc) ([]srvRecord, error) {
 			return []srvRecord{
@@ -117,11 +118,13 @@ func TestDiscoverSkipsBadTargetsAndKeepsOrder(t *testing.T) {
 				{priority: 0, weight: 0, port: 0, target: "skip.example"},
 				{priority: 0, weight: 1, port: 443, target: "192.0.2.10"},
 				{priority: 0, weight: 5, port: 8443, target: "profile.example"},
+				{priority: 10, port: 8443, target: "profile.example"},
 				{priority: 0, weight: 5, port: 443, target: "profile.example"},
 				{priority: 0, weight: 5, port: 443, target: "."},
 			}, nil
 		},
 		func(_ context.Context, host string, _ []string, _ ProtectFunc) ([]netip.Addr, error) {
+			calls[host]++
 			switch host {
 			case "profile.example":
 				return []netip.Addr{netip.MustParseAddr("203.0.113.10")}, nil
@@ -134,6 +137,9 @@ func TestDiscoverSkipsBadTargetsAndKeepsOrder(t *testing.T) {
 	)
 	if result.Kind != kindURL || result.Host != "api.example.com" {
 		t.Fatalf("result %+v", result)
+	}
+	if calls["profile.example"] != 1 || calls["later.example"] != 1 {
+		t.Fatalf("unexpected resolver calls: %v", calls)
 	}
 	want := []string{
 		"https://profile.example/pixiu.yaml",

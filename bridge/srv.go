@@ -132,17 +132,28 @@ func discoverProfile(ctx context.Context, managementURL string, servers []string
 	var urls []string
 	sawRejected := sawIP
 	sawTransient := false
+	// Multiple ports can share one target. Resolve each host once for this
+	// lookup only, so another account or a changed DNS setup starts fresh.
+	valid := make(map[string]bool)
+	seenURL := make(map[string]bool)
 	for _, record := range candidates {
-		addrs, err := resolve(ctx, record.target, servers, protect)
-		if err != nil {
-			sawTransient = true
+		if _, checked := valid[record.target]; !checked {
+			addrs, err := resolve(ctx, record.target, servers, protect)
+			valid[record.target] = err == nil && !addressesRejected(addrs)
+			if err != nil {
+				sawTransient = true
+			} else if !valid[record.target] {
+				sawRejected = true
+			}
+		}
+		if !valid[record.target] {
 			continue
 		}
-		if addressesRejected(addrs) {
-			sawRejected = true
-			continue
+		candidate := subscriptionURL(record.target, record.port)
+		if !seenURL[candidate] {
+			seenURL[candidate] = true
+			urls = append(urls, candidate)
 		}
-		urls = append(urls, subscriptionURL(record.target, record.port))
 	}
 	if len(urls) == 0 {
 		if sawRejected && !sawTransient {

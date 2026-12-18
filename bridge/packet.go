@@ -180,22 +180,51 @@ func (t *tunPipe) writer() io.Writer {
 	return t.out
 }
 
+// A queued packet must outlive the caller's TUN buffer. Pool the common
+// sizes, including small TCP ACKs, but never retain jumbo frames.
+var smallFrames = sync.Pool{New: func() any { return new([128]byte) }}
+var dataFrames = sync.Pool{New: func() any { return new([1536]byte) }}
+
+func cloneFrame(src []byte) []byte {
+	var buf []byte
+	switch {
+	case len(src) <= 128:
+		buf = smallFrames.Get().(*[128]byte)[:len(src)]
+	case len(src) <= 1536:
+		buf = dataFrames.Get().(*[1536]byte)[:len(src)]
+	default:
+		buf = make([]byte, len(src))
+	}
+	copy(buf, src)
+	return buf
+}
+
+// Only release slices returned by cloneFrame, after the last reader is done.
+func releaseFrame(buf []byte) {
+	switch cap(buf) {
+	case 128:
+		smallFrames.Put((*[128]byte)(buf[:128]))
+	case 1536:
+		dataFrames.Put((*[1536]byte)(buf[:1536]))
+	}
+}
+
 func (t *tunPipe) inject(packet []byte) error {
-	cloned := append([]byte(nil), packet...)
+	cloned := cloneFrame(packet)
 	// The host sends checksum 0. mips drops those packets, so fill them in
 	// before the stack reads.
 	fixOutboundChecksums(cloned)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed {
-		return errStackDown
+	if !t.closed {
+		select {
+		case t.in <- cloned:
+			return nil // Read now owns this buffer.
+		default:
+		}
 	}
-	select {
-	case t.in <- cloned:
-		return nil
-	default:
-		return errStackDown
-	}
+	releaseFrame(cloned)
+	return errStackDown
 }
 
 func (t *tunPipe) Read(p []byte) (int, error) {
@@ -203,6 +232,7 @@ func (t *tunPipe) Read(p []byte) (int, error) {
 	if !ok {
 		return 0, io.EOF
 	}
+	defer releaseFrame(pkt)
 	need := tun.PacketOffset + len(pkt)
 	if len(p) < need {
 		return 0, io.ErrShortBuffer
@@ -216,19 +246,18 @@ func (t *tunPipe) Write(p []byte) (int, error) {
 	if tun.PacketOffset > 0 && len(p) >= tun.PacketOffset {
 		pkt = p[tun.PacketOffset:]
 	}
-	cloned := append([]byte(nil), pkt...)
+	w := t.writer()
+	if w == nil {
+		return len(p), nil
+	}
+	cloned := cloneFrame(pkt)
+	defer releaseFrame(cloned)
 	// Android's tun presents checksum 0. The system stack updates that field
 	// incrementally while it rewrites the flow onto the local forwarder, which
 	// leaves a checksum the kernel drops. Recompute from the header so the
 	// forwarded SYN actually reaches the listener.
 	fixOutboundChecksums(cloned)
-	t.mu.Lock()
-	w := t.out
-	t.mu.Unlock()
-	if w == nil {
-		return len(p), nil
-	}
-	_, err := w.Write(cloned)
+	_, err := w.Write(cloned[:len(cloned):len(cloned)])
 	if err != nil {
 		return 0, err
 	}
@@ -306,9 +335,14 @@ func noteDivert(packet []byte) {
 		noteOnce("divert-bad", "pixiu divert unreadable packet")
 		return
 	}
-	noteOnce("divert:"+dst.String(), "pixiu divert "+dst.String())
-	if proto := packetProtocol(packet); proto != "" {
-		noteOnce("divert-proto:"+proto, "pixiu divert "+proto)
+	// Check the native address and protocol before formatting either.
+	proto := packetProtocol(packet)
+	newAddr, newProto := firstDivert(dst, proto)
+	if newAddr {
+		mlog.Infoln("pixiu divert %s", dst.String())
+	}
+	if newProto {
+		mlog.Infoln("pixiu divert %s", proto)
 	}
 }
 

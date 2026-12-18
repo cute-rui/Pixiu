@@ -71,10 +71,10 @@ fn hero(s: State) -> AnyElement {
                         ),
                 )
                 .child(dynamic(move || {
-                    let st = s.status.get();
+                    let daemon = s.status.with(|st| st["daemonStatus"].clone());
                     let pending = s.pending.get();
                     let busy = matches!(pending, Some("up" | "down"));
-                    let status = status_label(&st["daemonStatus"]);
+                    let status = status_label(&daemon);
                     let connecting = matches!(status, "正在连接" | "正在断开");
                     let disconnect = s.connected() || matches!(status, "正在连接" | "等待登录");
                     let label = if pending == Some("up") {
@@ -83,7 +83,7 @@ fn hero(s: State) -> AnyElement {
                         "正在断开"
                     } else if disconnect {
                         "断开连接"
-                    } else if st["daemonStatus"] == "不可用" {
+                    } else if daemon == "不可用" {
                         "设置服务"
                     } else {
                         "连接网络"
@@ -104,7 +104,7 @@ fn hero(s: State) -> AnyElement {
                         .on_press(move || {
                             if disconnect {
                                 s.call("down", "")
-                            } else if st["daemonStatus"] == "不可用" {
+                            } else if daemon == "不可用" {
                                 s.open(Diagnostics)
                             } else {
                                 s.call("up", "")
@@ -183,10 +183,9 @@ pub fn home(s: State) -> AnyElement {
                     let selected = s.selected.get();
                     let running = s.running();
                     let route = s.netbird_exit();
-                    let notice = s.status.get()["exitNotice"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_owned();
+                    let notice = s
+                        .status
+                        .with(|v| v["exitNotice"].as_str().unwrap_or_default().to_owned());
                     let heading = if let Some(name) = &route {
                         name.clone()
                     } else if !running {
@@ -309,29 +308,31 @@ pub fn devices(s: State) -> AnyElement {
         .gap_4()
         .child(sections(s, true))
         .child(card().child(dynamic(move || {
-            let v = s.status.get();
-            row(
-                "computer",
-                v["fqdn"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or("此设备"),
-                if s.connected() {
-                    shown(&v["netbirdIp"])
-                } else {
-                    "尚未加入网络".into()
-                },
-                pill(s.connected(), "本机"),
-                move || s.open(Profiles),
-            )
+            s.status.with(|v| {
+                row(
+                    "computer",
+                    v["fqdn"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or("此设备"),
+                    if s.connected() {
+                        shown(&v["netbirdIp"])
+                    } else {
+                        "尚未加入网络".into()
+                    },
+                    pill(s.connected(), "本机"),
+                    move || s.open(Profiles),
+                )
+            })
         })))
         .child(dynamic(move || {
-            let status = s.status.get();
-            let peers = status["peers"]["details"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if peers.is_empty() {
+            let empty = s
+                .status
+                .with(|v| v["peers"]["details"].as_array().is_none_or(Vec::is_empty));
+            if empty {
+                if s.pending.get() == Some("status") {
+                    return card().p_5().child(note("正在读取设备…")).into_element();
+                }
                 return card()
                     .child(empty(
                         "mesh",
@@ -347,25 +348,31 @@ pub fn devices(s: State) -> AnyElement {
                 .child(field(s.query, "搜索设备名称或地址", false))
                 .child(dynamic(move || {
                     let q = s.query.get().to_lowercase();
-                    card().children(
-                        peers
-                            .iter()
-                            .filter(|p| p.to_string().to_lowercase().contains(&q))
-                            .map(|p| {
-                                let ip = shown(&p["netbirdIp"]);
-                                let name = shown(&p["fqdn"]);
-                                let label = status_label(&p["status"]);
-                                view()
-                                    .child(row(
-                                        "computer",
-                                        name,
-                                        ip.clone(),
-                                        pill(label == "已连接", label),
-                                        move || s.open(Peer(ip.clone())),
-                                    ))
-                                    .child(line())
-                            }),
-                    )
+                    s.status.with(|status| {
+                        card().children(
+                            status["peers"]["details"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|p| {
+                                    q.is_empty() || p.to_string().to_lowercase().contains(&q)
+                                })
+                                .map(|p| {
+                                    let ip = shown(&p["netbirdIp"]);
+                                    let name = shown(&p["fqdn"]);
+                                    let label = status_label(&p["status"]);
+                                    view()
+                                        .child(row(
+                                            "computer",
+                                            name,
+                                            ip.clone(),
+                                            pill(label == "已连接", label),
+                                            move || s.open(Peer(ip.clone())),
+                                        ))
+                                        .child(line())
+                                }),
+                        )
+                    })
                 }))
                 .into_element()
         }))
@@ -374,30 +381,31 @@ pub fn devices(s: State) -> AnyElement {
 pub fn peer(s: State, id: &str) -> AnyElement {
     let id = id.to_owned();
     dynamic(move || {
-        let status = s.status.get();
-        let p = status["peers"]["details"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|p| shown(&p["netbirdIp"]) == id);
-        let Some(p) = p else {
-            return empty("computer", "设备已离线", "返回设备列表查看其他设备。");
-        };
-        card()
-            .p_5()
-            .gap_2()
-            .child(title(shown(&p["fqdn"])))
-            .child(line())
-            .child(info("地址", id.clone()))
-            .child(info("IPv6", shown(&p["netbirdIpv6"])))
-            .child(info("连接状态", status_label(&p["status"])))
-            .child(info("传输路径", shown(&p["connectionType"])))
-            .child(info("延迟", shown(&p["latency"])))
-            .child(info("已接收", bytes(&p["transferReceived"])))
-            .child(info("已发送", bytes(&p["transferSent"])))
-            .child(info("最后握手", shown(&p["lastWireguardHandshake"])))
-            .child(ANDROID.then(|| link(s, Ssh(id.clone()), "SSH 终端", "通过 NetBird 连接")))
-            .into_element()
+        s.status.with(|status| {
+            let p = status["peers"]["details"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| shown(&p["netbirdIp"]) == id);
+            let Some(p) = p else {
+                return empty("computer", "设备已离线", "返回设备列表查看其他设备。");
+            };
+            card()
+                .p_5()
+                .gap_2()
+                .child(title(shown(&p["fqdn"])))
+                .child(line())
+                .child(info("地址", id.clone()))
+                .child(info("IPv6", shown(&p["netbirdIpv6"])))
+                .child(info("连接状态", status_label(&p["status"])))
+                .child(info("传输路径", shown(&p["connectionType"])))
+                .child(info("延迟", shown(&p["latency"])))
+                .child(info("已接收", bytes(&p["transferReceived"])))
+                .child(info("已发送", bytes(&p["transferSent"])))
+                .child(info("最后握手", shown(&p["lastWireguardHandshake"])))
+                .child(ANDROID.then(|| link(s, Ssh(id.clone()), "SSH 终端", "通过 NetBird 连接")))
+                .into_element()
+        })
     })
     .into_element()
 }
