@@ -44,8 +44,22 @@ try:
         if ready.exists() and ready.read_text()==str(pid):
             time.sleep(4)
             os.kill(pid,0)
-            simctl("io",udid,"screenshot","native-ios.png")
-            os.kill(pid,0)
+            # A cold simulator can stall the first simctl io request even
+            # after the host is ready. Retry only that request on the same PID.
+            screenshot = Path("native-ios.png")
+            for attempt in range(2):
+                screenshot.unlink(missing_ok=True)
+                try:
+                    simctl("io", udid, "screenshot", str(screenshot), timeout=60)
+                    break
+                except subprocess.TimeoutExpired:
+                    os.kill(pid, 0)
+                    if attempt:
+                        raise
+                    print("Retrying simulator capture", flush=True)
+            os.kill(pid, 0)
+            if not screenshot.is_file() or not screenshot.stat().st_size:
+                raise RuntimeError("Simulator produced no dashboard screenshot")
             print("Dashboard mounted and host request received",flush=True)
             break
         time.sleep(1)
