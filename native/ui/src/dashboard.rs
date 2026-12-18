@@ -326,10 +326,10 @@ pub fn devices(s: State) -> AnyElement {
             })
         })))
         .child(dynamic(move || {
-            let empty = s
+            let no_peers = s
                 .status
                 .with(|v| v["peers"]["details"].as_array().is_none_or(Vec::is_empty));
-            if empty {
+            if no_peers {
                 if s.pending.get() == Some("status") {
                     return card().p_5().child(note("正在读取设备…")).into_element();
                 }
