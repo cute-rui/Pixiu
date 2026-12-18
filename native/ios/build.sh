@@ -9,7 +9,7 @@ if [[ "${1:-}" == device ]]; then
     destination='generic/platform=iOS'
 fi
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
-(cd native && cargo rustc --release --target "$target" -p pixiu-ui --lib --crate-type staticlib)
+(cd native && cargo rustc --locked --release --target "$target" -p pixiu-ui --lib --crate-type staticlib)
 host="$RUNNER_TEMP/Pixiu-$sdk"
 python3 native/ios/stage.py "$host"
 cp "native/target/$target/release/libpixiu_ui.a" "$host/"

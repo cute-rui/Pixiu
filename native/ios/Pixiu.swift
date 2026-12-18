@@ -38,7 +38,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         func request(_ op: String, _ arg: String, reply: @escaping (Any?) -> Void) {
             let vpn = vm.networkExtensionAdapter
             if vm.mdmRestrictions.features.disableNetworks &&
-                ["apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
+                ["store","apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
             switch op {
             case "profiles","switch-profile","add-profile","remove-profile","logout-profile","rename-profile":
                 guard !vm.mdmRestrictions.features.disableProfiles else {reply(nil);return}
@@ -156,6 +156,13 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 vpn.sendPixiu("PixiuLogs") { answer in reply(answer.map { ["output":$0] }) }
             case "connections","settings","close":
                 vpn.sendPixiu("PixiuControl:" + op + ":" + arg) {reply($0)}
+            case "store":
+                do {
+                    try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+                    try Data(arg.utf8).write(to:file,options:[.atomic,.completeFileProtection])
+                    selected=""
+                    reply(["message":"已保存，请点选出口","selected":""])
+                } catch {reply(nil)}
             case "apply":
                 vpn.sendPixiu("PixiuApply:" + arg) { answer in
                     guard answer != nil else {reply(nil);return}

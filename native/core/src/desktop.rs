@@ -215,6 +215,29 @@ impl Desktop {
         }
         Ok(())
     }
+    pub fn login(&self, server: &str, key: &str) -> Result<()> {
+        let url = Url::parse(server)?;
+        ensure!(
+            matches!(url.scheme(), "https" | "http")
+                && url.host().is_some()
+                && url.password().is_none(),
+            "服务器地址无效"
+        );
+        let mut args = vec!["login", "--management-url", server];
+        let mut secret;
+        if !key.is_empty() {
+            secret = NamedTempFile::new()?;
+            secret.write_all(key.as_bytes())?;
+            secret.flush()?;
+            args.extend([
+                "--setup-key-file",
+                secret.path().to_str().context("临时文件路径无效")?,
+            ]);
+        }
+        self.netbird(&args)
+            .map_err(|_| anyhow!("登录未完成，请检查服务、地址和账户凭据"))?;
+        Ok(())
+    }
     pub fn netbird(&self, args: &[&str]) -> Result<String> {
         let mut command = Command::new(&self.settings.netbird_binary);
         #[cfg(windows)]

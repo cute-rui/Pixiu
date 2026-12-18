@@ -51,6 +51,7 @@ targets:
         INFOPLIST_FILE: NetbirdNetworkExtension/Info.plist
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
+        SWIFT_OBJC_BRIDGING_HEADER: NetBird-Bridging-Header.h
     dependencies:
       - framework: NetBirdSDK.xcframework
         embed: false

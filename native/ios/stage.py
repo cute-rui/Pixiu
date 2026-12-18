@@ -15,6 +15,7 @@ for name in ("MainViewModel", "RoutesViewModel", "PeerViewModel", "ServerViewMod
     shutil.copy(upstream / "NetBird/Source/App/ViewModels" / (name + ".swift"), shell)
 shutil.copy(src / "Pixiu.swift", shell)
 shutil.copy(src / "project.yml", host)
+shutil.copy(upstream / "NetBird-Bridging-Header.h", host)
 shutil.copy(upstream / "NetBird/NetBird.entitlements", host / "Pixiu.entitlements")
 (host / "Pixiu.h").write_text((upstream / "NetBird-Bridging-Header.h").read_text() +
                               "\n" + (src / "Pixiu.h").read_text())

@@ -146,10 +146,14 @@ public final class PixiuActivity extends Activity {
         var service=vpn;
         var policy=MDMBridge.restrictions(this);
         if (policy.features.disableNetworks &&
-                (op.endsWith("route")||op.equals("routes")||op.equals("apply")||op.equals("select")||op.equals("settings")))
+                (op.endsWith("route")||op.equals("routes")||op.equals("store")||op.equals("apply")||op.equals("select")||op.equals("settings")))
             throw new SecurityException();
         switch(op) {
             case "fetch": return fetch(arg);
+            case "store":
+                if(!store.edit().putString("profile",arg).commit()) throw new java.io.IOException();
+                prefs.setPixiuNode("");
+                return result.put("message","已保存，请点选出口").put("selected","");
             case "apply":
                 service.pixiuApplyProfile(arg);
                 if(!store.edit().putString("profile",arg).commit()) throw new java.io.IOException();

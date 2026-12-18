@@ -17,7 +17,7 @@ dns:
   enhanced-mode: redir-host
   nameserver: [1.1.1.1]
 tun:
-  enable: true
+  enable: false
   auto-route: true
   auto-detect-interface: true
 proxies: []
@@ -286,6 +286,7 @@ impl Profile {
             "节点名重复"
         );
         nodes.push(as_yaml(n));
+        let first = nodes.len() == 1;
         if self.selector().is_none() {
             if self.0["proxy-groups"].is_null() {
                 self.0["proxy-groups"] = as_yaml(Vec::<String>::new());
@@ -311,11 +312,108 @@ impl Profile {
                 .iter_mut()
                 .find(|g| g["type"].as_str() == Some("select"))
                 .unwrap();
-            push_unique(&mut group["proxies"], name)?;
+            if group["name"].as_str() == Some("Pixiu")
+                && group["proxies"] == as_yaml(["DIRECT"])
+                && first
+            {
+                group["proxies"] = as_yaml([name]);
+            } else {
+                push_unique(&mut group["proxies"], name)?;
+            }
         }
         Ok(())
     }
 
+    /// Update an endpoint without losing optional transport fields, group order or rules.
+    pub fn update_node(
+        &mut self,
+        name: &str,
+        address: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<()> {
+        let node = self.0["proxies"]
+            .as_sequence_mut()
+            .context("没有节点")?
+            .iter_mut()
+            .find(|n| n["name"].as_str() == Some(name))
+            .context("找不到节点")?;
+        let kind = node["type"].as_str().context("未知类型")?;
+        let secret = if password.is_empty() {
+            node["password"].as_str().unwrap_or("")
+        } else {
+            password
+        };
+        let mut checked = Self::parse(DEFAULT)?;
+        checked.add(kind, name, address, user, secret)?;
+        for key in ["server", "port", "username", "cipher", "password"] {
+            let value = &checked.0["proxies"][0][key];
+            if value.is_null() {
+                node.as_mapping_mut().unwrap().remove(Value::from(key));
+            } else {
+                node[key] = value.clone();
+            }
+        }
+        Ok(())
+    }
+    pub fn drop_node(&mut self, name: &str) -> Result<()> {
+        let mut edited = self.clone();
+        let nodes = edited.0["proxies"].as_sequence_mut().context("没有节点")?;
+        let idx = nodes
+            .iter()
+            .position(|n| n["name"].as_str() == Some(name))
+            .context("找不到节点")?;
+        nodes.remove(idx);
+        let empty = nodes.is_empty();
+        for rule in edited.0["rules"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            ensure!(
+                rule.trim_end_matches(",no-resolve").rsplit(',').next() != Some(name),
+                "请先修改指向该节点的分流规则"
+            );
+        }
+        if let Some(groups) = edited.0["proxy-groups"].as_sequence_mut() {
+            for group in groups {
+                if let Some(entries) = group["proxies"].as_sequence_mut() {
+                    entries.retain(|item| item.as_str() != Some(name));
+                    if entries.is_empty() {
+                        if empty {
+                            entries.push(Value::from("DIRECT"));
+                        } else {
+                            bail!("请先为代理组添加其他节点");
+                        }
+                    }
+                }
+            }
+        }
+        *self = edited;
+        Ok(())
+    }
+    pub fn toggle_tun(&mut self, enabled: bool) -> Result<()> {
+        if self.0["tun"].is_null() {
+            self.0["tun"] = as_yaml(json!({}));
+        }
+        let tun = &mut self.0["tun"];
+        ensure!(tun.is_mapping(), "TUN 配置需要对象");
+        tun["enable"] = enabled.into();
+        for k in ["auto-route", "auto-detect-interface"] {
+            if tun[k].is_null() {
+                tun[k] = true.into();
+            }
+        }
+        Ok(())
+    }
+    pub fn drop_rule(&mut self, index: usize) -> Result<()> {
+        let rules = self.0["rules"].as_sequence_mut().context("没有规则")?;
+        ensure!(index < rules.len(), "规则已移除");
+        ensure!(rules.len() > 1, "请保留至少一条分流规则");
+        rules.remove(index);
+        Ok(())
+    }
     pub fn runtime(
         &self,
         status: &Json,
@@ -547,4 +645,19 @@ mod tests {
         assert!(p.runtime(&status, "wt0", "0.0.0.0:9090", "").is_err());
         assert!(p.change("rules", "not-a-list").is_err());
     }
+}
+
+#[test]
+fn edit_node_preserves_options_and_protects_rule_references() {
+    let mut p=Profile::parse("proxies: [{type: http, name: edge, server: host, port: 8080, tls: true, password: saved}]\nrules: ['MATCH,edge']").unwrap();
+    p.update_node("edge", "other:3128", "bob", "").unwrap();
+    assert_eq!(p.0["proxies"][0]["tls"].as_bool(), Some(true));
+    assert_eq!(p.0["proxies"][0]["password"].as_str(), Some("saved"));
+    assert!(p.drop_node("edge").is_err());
+    p.change("rules", "['MATCH,Pixiu']").unwrap();
+    p.drop_node("edge").unwrap();
+    assert_eq!(
+        p.0["proxy-groups"][0]["proxies"][0].as_str(),
+        Some("DIRECT")
+    );
 }

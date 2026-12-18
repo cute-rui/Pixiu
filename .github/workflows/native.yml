@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pixiu-${{ github.ref }}
+  group: native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   compatibility:
@@ -28,13 +28,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev xvfb xdotool imagemagick fonts-noto-cjk
       - name: Test shared policy and CLI
         working-directory: native
-        run: cargo test -p pixiu-core -p pixiu
+        run: cargo test --locked -p pixiu-core -p pixiu
       - name: Test Native Shell
         working-directory: native
-        run: cargo test -p pixiu-ui
+        run: cargo test --locked -p pixiu-ui
       - name: Build native binaries
         working-directory: native
-        run: cargo build --release --bins
+        run: cargo build --locked --release --bins
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:

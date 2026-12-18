@@ -1,0 +1,330 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Devices,
+    Peer(String),
+    Routes,
+    Nodes,
+    Import,
+    AddNode(String),
+    Policy,
+    Dns,
+    NewRule,
+    Editor(&'static str),
+    Advanced,
+    Activity,
+    Logs,
+    Settings,
+    Profiles,
+    AddProfile,
+    Account(String, String),
+    Server,
+    Preferences,
+    Wifi,
+    Apps,
+    Diagnostics,
+    Saved,
+    SaveAs,
+    Secret,
+    Providers(&'static str),
+    Confirm(&'static str, String),
+}
+impl Page {
+    pub fn info(&self) -> (&'static str, &'static str) {
+        match self {
+            Home => ("总览", "home"),
+            Devices => ("内网", "mesh"),
+            Peer(_) => ("设备详情", "computer"),
+            Routes => ("网络路由", "route"),
+            Nodes => ("出口", "world"),
+            Import => ("导入订阅", "link"),
+            AddNode(n) => (
+                if n.is_empty() {
+                    "添加节点"
+                } else {
+                    "编辑节点"
+                },
+                "plus",
+            ),
+            Policy => ("分流", "route"),
+            Dns => ("DNS 解析", "dns"),
+            NewRule => ("添加规则", "plus"),
+            Editor(_) => ("配置编辑", "code"),
+            Advanced => ("高级配置", "code"),
+            Activity => ("连接", "activity"),
+            Logs => ("日志", "log"),
+            Settings => ("设置", "settings"),
+            Profiles => ("网络账户", "user"),
+            AddProfile => ("添加账户", "plus"),
+            Account(..) => ("账户详情", "user"),
+            Server => ("管理服务器", "nodes"),
+            Preferences => ("连接偏好", "settings"),
+            Wifi => ("Wi-Fi 限制", "wifi"),
+            Apps => ("应用分流", "computer"),
+            Diagnostics => ("诊断", "activity"),
+            Saved => ("本地配置", "folder"),
+            SaveAs => ("另存配置", "plus"),
+            Secret => ("预共享密钥", "lock"),
+            Providers(_) => ("运行状态", "dns"),
+            Confirm(..) => ("确认操作", "info"),
+        }
+    }
+    pub fn section(&self, side: bool) -> Page {
+        match self {
+            Home => Home,
+            Devices | Peer(_) | Routes => Devices,
+            Nodes | Import | AddNode(_) | Saved | SaveAs => Nodes,
+            Policy | Dns | NewRule | Editor(_) | Advanced | Apps | Providers(_) => Policy,
+            Activity | Logs if side => self.clone(),
+            _ => Settings,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct State {
+    pub page: Signal<Page>,
+    pub stack: Signal<Vec<Page>>,
+    pub busy: Signal<bool>,
+    pub message: Signal<String>,
+    pub error: Signal<bool>,
+    pub status: Signal<Value>,
+    pub selected: Signal<String>,
+    pub profile: Signal<String>,
+    pub url: Signal<String>,
+    pub wifi: Signal<String>,
+    pub output: Signal<String>,
+    pub data: Signal<Value>,
+    pub traffic: Signal<Value>,
+    pub query: Signal<String>,
+    serial: Signal<u64>,
+}
+impl State {
+    pub fn new() -> Self {
+        Self {
+            page: signal(Home),
+            stack: signal(vec![]),
+            busy: signal(false),
+            message: signal(String::new()),
+            error: signal(false),
+            status: signal(Value::Null),
+            selected: signal(String::new()),
+            profile: signal(String::new()),
+            url: signal(String::new()),
+            wifi: signal(String::new()),
+            output: signal(String::new()),
+            data: signal(Value::Null),
+            traffic: signal(Value::Null),
+            query: signal(String::new()),
+            serial: signal(0),
+        }
+    }
+    pub fn connected(self) -> bool {
+        self.status.with(|v| {
+            matches!(
+                v["daemonStatus"].as_str(),
+                Some("Connected" | "已连接" | "connected")
+            )
+        })
+    }
+    pub fn running(self) -> bool {
+        if PHONE {
+            return !self.selected.get().is_empty() && self.connected();
+        }
+        self.status.with(|v| {
+            v["engine"]
+                .as_str()
+                .is_some_and(|x| x.starts_with("running"))
+        })
+    }
+    pub fn root(self, page: Page) {
+        self.stack.set(Vec::new());
+        self.show(page);
+    }
+    pub fn open(self, page: Page) {
+        self.stack
+            .update(|stack| stack.push(self.page.get_untracked()));
+        self.show(page);
+    }
+    pub fn back(self) -> bool {
+        let mut stack = self.stack.get_untracked();
+        if let Some(p) = stack.pop() {
+            self.stack.set(stack);
+            self.show(p);
+            true
+        } else if self.page.get_untracked() != Home {
+            self.root(Home);
+            true
+        } else {
+            false
+        }
+    }
+    fn show(self, page: Page) {
+        self.query.set(String::new());
+        self.message.set(String::new());
+        self.output.set(String::new());
+        self.data.set(Value::Null);
+        self.page.set(page);
+        self.refresh();
+    }
+    pub fn refresh(self) {
+        match self.page.get_untracked() {
+            Home | Devices | Peer(_) => self.call("status", ""),
+            Routes => self.call("routes", ""),
+            Nodes if self.profile.get_untracked().is_empty() => self.call("load", ""),
+            Nodes => self.call("status", ""),
+            Activity => self.call("connections", ""),
+            Logs => self.call("logs", ""),
+            Profiles => self.call("profiles", ""),
+            Preferences => self.call("preferences", ""),
+            Saved => self.call("list-profiles", ""),
+            Apps => self.call("apps", ""),
+            Providers(op) => self.call(op, ""),
+            _ => {}
+        }
+    }
+    pub fn fail(self, err: impl ToString) {
+        self.error.set(true);
+        self.message.set(err.to_string());
+    }
+    pub fn edit(self, leave: bool, change: impl FnOnce(&mut Profile) -> anyhow::Result<()>) {
+        let result = Profile::parse(&self.profile.get_untracked()).and_then(|mut p| {
+            change(&mut p)?;
+            p.yaml()
+        });
+        match result {
+            Ok(raw) => self.request("apply", &raw, leave),
+            Err(e) => self.fail(e),
+        }
+    }
+    pub fn call(self, op: &'static str, arg: &str) {
+        self.request(op, arg, false)
+    }
+    pub fn submit(self, op: &'static str, arg: &str) {
+        self.request(op, arg, true)
+    }
+    fn request(self, op: &'static str, arg: &str, leave: bool) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        self.busy.set(true);
+        let from = self.page.get_untracked();
+        let arg = arg.to_owned();
+        self.error.set(false);
+        self.message.set(String::new());
+        self.serial.update(|x| *x += 1);
+        spawn(async move {
+            let result = port::execute(op, &arg).await;
+            self.busy.set(false);
+            let moved = self.page.get_untracked() != from;
+            if moved {
+                self.refresh();
+            }
+            match result {
+                Err(e) if !moved => self.fail(e),
+                Ok(v) => {
+                    self.sync(&v, !moved);
+                    if moved {
+                        return;
+                    }
+                    if leave {
+                        match from {
+                            Confirm("drop-node" | "restore", _) => self.root(Nodes),
+                            Confirm("remove-profile" | "logout-profile", _) => {
+                                self.stack.update(|st| {
+                                    st.pop();
+                                });
+                                self.back();
+                            }
+                            Confirm("psk", _) => {
+                                self.stack.update(|st| {
+                                    st.pop();
+                                });
+                                self.back();
+                            }
+                            _ => {
+                                self.back();
+                            }
+                        }
+                    } else if matches!(op, "apply" | "select" | "clear" | "restore" | "server") {
+                        self.call("status", "");
+                    }
+                    if let Some(msg) = v["message"].as_str() {
+                        if !msg.is_empty() && msg != "已完成" {
+                            self.message.set(msg.to_string());
+                            let ticket = self.serial.get_untracked();
+                            timer(Duration::from_secs(3)).await;
+                            if ticket == self.serial.get_untracked() && !self.error.get_untracked()
+                            {
+                                self.message.set(String::new());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+    fn sync(self, v: &Value, current: bool) {
+        if let Some(status) = v.get("status") {
+            self.status.set(status.clone());
+        }
+        if let Some(stats) = v.get("traffic") {
+            self.traffic.set(stats.clone());
+        }
+        for (key, signal) in [
+            ("profile", self.profile),
+            ("wifi", self.wifi),
+            ("url", self.url),
+            ("selected", self.selected),
+        ] {
+            if let Some(value) = v[key].as_str() {
+                signal.set(value.into());
+            }
+        }
+        if current {
+            if let Some(out) = v["output"].as_str() {
+                self.output.set(out.into());
+            }
+            if [
+                "profiles",
+                "apps",
+                "preferences",
+                "routes",
+                "saved",
+                "records",
+            ]
+            .iter()
+            .any(|k| v.get(*k).is_some())
+            {
+                self.data.set(v.clone());
+            }
+        }
+    }
+    pub fn start(self) {
+        spawn(async move {
+            self.call("load", "");
+            loop {
+                timer(Duration::from_secs(4)).await;
+                let page = self.page.get_untracked();
+                if self.busy.get_untracked() {
+                    continue;
+                }
+                let op = match page {
+                    Home | Devices | Peer(_) => "status",
+                    Activity => "connections",
+                    Logs => "logs",
+                    _ => continue,
+                };
+                let ticket = self.serial.get_untracked();
+                if let Ok(v) = port::execute(op, "").await {
+                    if self.page.get_untracked() == page && self.serial.get_untracked() == ticket {
+                        self.sync(&v, true);
+                    }
+                }
+            }
+        });
+    }
+}

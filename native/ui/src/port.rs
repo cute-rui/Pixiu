@@ -59,12 +59,17 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 }
             }
             v["selected"] = selected.into();
+            v["traffic"] = if status["engine"] != "stopped" {
+                d.api("GET", "/connections", None).unwrap_or_default()
+            } else {
+                Value::Null
+            };
             v["status"] = status;
             return Ok(v);
         }
         "wifi" => {
             d.save_wifi(arg)?;
-            return Ok(json!({"message":"黑名单已保存"}));
+            return Ok(json!({"wifi":arg,"message":"网络限制已保存"}));
         }
         "discover" => return Ok(json!({"url":d.discover()?,"message":"已发现地址，确认后导入"})),
         "save-profile" | "list-profiles" => {
@@ -72,7 +77,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 d.snapshot(arg)?;
             }
             return Ok(
-                json!({"output":d.snapshots()?.join("\n"), "message":if op == "save-profile" { "配置已另存" } else { "本地配置" }}),
+                json!({"saved":d.snapshots()?, "message":if op == "save-profile" { "配置已另存" } else { "本地配置" }}),
             );
         }
         "restore" => {
@@ -96,6 +101,9 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 p.selector()
             }
             .ok_or_else(|| anyhow::anyhow!("需要 select 代理组"))?;
+            if d.status()? == "stopped" {
+                d.start(false)?;
+            }
             d.select(group, arg)?;
             return Ok(json!({"selected":arg,"message":"已选择节点"}));
         }
@@ -124,9 +132,15 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                     d.apply(&d.profile()?)?;
                 }
             }
-            nb(&["networks", "list"])?
+            return Ok(json!({"routes":routes(&nb(&["networks","list"])?) }));
         }
-        "logs" => d.logs()?,
+        "logs" => {
+            if d.dir.join("mihomo.log").is_file() {
+                d.logs()?
+            } else {
+                String::new()
+            }
+        }
         "details" => nb(&["status", "--detail"])?,
         "login" => {
             if arg.is_empty() {
@@ -136,10 +150,35 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             }
         }
         "extend" => nb(&["login", "--extend"])?,
-        "profiles" => nb(&["profile", "list"])?,
-        "add-profile" | "switch-profile" => nb(&[
+        "server" => {
+            let [url, key]: [String; 2] = serde_json::from_str(arg)?;
+            d.login(&url, &key)?;
+            return Ok(json!({"message":"已登录网络"}));
+        }
+        "service" => {
+            if nb(&["service", "start"]).is_err() {
+                nb(&["service", "install"]).context(
+                    "请以管理员权限执行 netbird service install 和 netbird service start",
+                )?;
+                nb(&["service", "start"]).context("请以管理员权限执行 netbird service start")?;
+            }
+            return Ok(json!({"message":"已启动 NetBird 服务"}));
+        }
+        "profiles" => {
+            let raw = nb(&["profile", "list", "--show-id"])?;
+            return Ok(json!({"profiles":profiles(&raw)}));
+        }
+        "rename-profile" => {
+            let [id, name]: [String; 2] = serde_json::from_str(arg)?;
+            nb(&["profile", "rename", "--", &id, &name])?
+        }
+        "add-profile" | "switch-profile" | "remove-profile" => nb(&[
             "profile",
-            if op == "add-profile" { "add" } else { "select" },
+            match op {
+                "add-profile" => "add",
+                "switch-profile" => "select",
+                _ => "remove",
+            },
             "--",
             arg,
         ])?,
@@ -151,8 +190,12 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 );
                 d.api("DELETE", &format!("/connections/{arg}"), None)?;
             }
-            let c = d.api("GET", "/connections", None)?;
-            connection_lines(&c)
+            let c = if d.status()? == "stopped" {
+                Value::Null
+            } else {
+                d.api("GET", "/connections", None)?
+            };
+            return Ok(json!({"traffic":c}));
         }
         "flush" => {
             d.api("POST", "/cache/dns/flush", None)?;
@@ -166,7 +209,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             )
         }
         "version" | "groups" | "rules" | "rule-providers" | "proxy-providers" => {
-            serde_json::to_string_pretty(&d.api(
+            let data = d.api(
                 "GET",
                 match op {
                     "version" => "/version",
@@ -176,7 +219,46 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                     _ => "/rules",
                 },
                 None,
-            )?)?
+            )?;
+            let mut items = Vec::new();
+            if op == "rules" {
+                for r in data["rules"].as_array().into_iter().flatten() {
+                    items.push(json!({"name":format!("{}  {}",super::shown(&r["type"]),r["payload"].as_str().unwrap_or("")),"detail":r["proxy"]}));
+                }
+            } else {
+                for (name, r) in data[if op == "groups" {
+                    "proxies"
+                } else {
+                    "providers"
+                }]
+                .as_object()
+                .into_iter()
+                .flatten()
+                {
+                    if op == "groups" && !r["all"].is_array() {
+                        continue;
+                    }
+                    let detail = if op == "groups" {
+                        format!(
+                            "{}  ·  {}",
+                            super::shown(&r["type"]),
+                            super::shown(&r["now"])
+                        )
+                    } else {
+                        format!(
+                            "{}  ·  {} 条",
+                            super::shown(&r["vehicleType"]),
+                            r["ruleCount"]
+                                .as_u64()
+                                .unwrap_or_else(
+                                    || r["proxies"].as_array().map_or(0, Vec::len) as u64
+                                )
+                        )
+                    };
+                    items.push(json!({"name":name,"detail":detail}));
+                }
+            }
+            return Ok(json!({"records":items}));
         }
         _ => bail!("未知操作"),
     };
@@ -196,9 +278,28 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
         op = "apply";
     }
     if op == "apply" {
-        arg = Profile::parse(&arg)
-            .and_then(|p| p.yaml())
+        let p = Profile::parse(&arg).map_err(|e| e.to_string())?;
+        arg = p.yaml().map_err(|e| e.to_string())?;
+        let state = host_call("pixiu", json!({"op":"status","arg":""}))
+            .await
             .map_err(|e| e.to_string())?;
+        let connected = matches!(
+            state["status"]["daemonStatus"].as_str(),
+            Some("Connected" | "已连接" | "connected")
+        );
+        let previous = state["selected"].as_str().unwrap_or("");
+        let valid = p
+            .nodes()
+            .as_array()
+            .is_some_and(|a| a.iter().any(|n| n["name"] == previous));
+        if !valid && !previous.is_empty() && connected {
+            host_call("pixiu", json!({"op":"clear","arg":""}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        if !connected || !valid {
+            op = "store";
+        }
     }
     if matches!(op, "connections" | "close") {
         if op == "close" {
@@ -214,7 +315,7 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
         let c: Value =
             serde_json::from_str(raw.as_str().unwrap_or("")).map_err(|e| e.to_string())?;
-        return Ok(json!({"output":connection_lines(&c)}));
+        return Ok(json!({"traffic":c}));
     }
     let mut result = host_call("pixiu", json!({"op":op,"arg":arg}))
         .await
@@ -222,7 +323,19 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     if op == "load" && result["profile"].as_str().unwrap_or("").is_empty() {
         result["profile"] = pixiu_core::DEFAULT.into();
     }
-    if op == "apply" {
+    if matches!(op, "status" | "load")
+        && matches!(
+            result["status"]["daemonStatus"].as_str(),
+            Some("Connected" | "已连接" | "connected")
+        )
+    {
+        if let Ok(v) = host_call("pixiu", json!({"op":"connections","arg":""})).await {
+            result["traffic"] = serde_json::from_str(v.as_str().unwrap_or("")).unwrap_or_default();
+        }
+    } else if matches!(op, "status" | "load") {
+        result["traffic"] = Value::Null;
+    }
+    if matches!(op, "apply" | "store") {
         result["profile"] = arg.into();
     }
     if matches!(op, "apply" | "select") {
@@ -243,22 +356,53 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     Ok(result)
 }
 
-fn connection_lines(c: &Value) -> String {
-    let mut lines = vec![format!(
-        "↓ {} B    ↑ {} B",
-        c["downloadTotal"], c["uploadTotal"]
-    )];
-    for row in c["connections"].as_array().into_iter().flatten() {
-        let meta = &row["metadata"];
-        let dest = meta["host"]
-            .as_str()
-            .filter(|x| !x.is_empty())
-            .or_else(|| meta["destinationIP"].as_str())
-            .unwrap_or("?");
-        lines.push(format!(
-            "{}    {}:{}    {}    {}",
-            row["id"], dest, meta["destinationPort"], row["rule"], row["chains"]
-        ));
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn profiles(raw: &str) -> Vec<Value> {
+    raw.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let (id, name) = line.trim().split_once(char::is_whitespace)?;
+            let active = name.ends_with('✓');
+            Some(json!({"id":id,"name":name.trim_end_matches('✓').trim(),"active":active}))
+        })
+        .collect()
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn routes(raw: &str) -> Vec<Value> {
+    let mut items = vec![];
+    for line in raw.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("- ID: ") {
+            items.push(json!({"name":name,"selected":false}));
+        } else if let Some(item) = items.last_mut() {
+            if let Some(network) = line
+                .strip_prefix("Domains: ")
+                .or_else(|| line.strip_prefix("Network: "))
+            {
+                item["network"] = network.into();
+            } else if let Some(state) = line.strip_prefix("Status: ") {
+                item["selected"] = (state == "Selected").into();
+            }
+        }
     }
-    lines.join("\n")
+    items
+}
+
+#[test]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn reads_cli_lists() {
+    let list = profiles("ID   NAME    ACTIVE\nabc  Team A  ✓\ndef  Home");
+    assert_eq!(list[0], json!({"id":"abc","name":"Team A","active":true}));
+    assert_eq!(list[1]["active"], false);
+    let list = routes(
+        " - ID: Test route\n  Network: 10.0.0.0/8\n Status: Not Selected\n - ID: dns\n Domains: a, b\n Status: Selected\n Resolved IPs: -",
+    );
+    assert_eq!(
+        list[0],
+        json!({"name":"Test route","network":"10.0.0.0/8","selected":false})
+    );
+    assert_eq!(
+        list[1],
+        json!({"name":"dns","network":"a, b","selected":true})
+    );
 }

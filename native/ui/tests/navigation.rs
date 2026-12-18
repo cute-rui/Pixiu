@@ -4,13 +4,12 @@ use nsh_testing::Headless;
 #[test]
 fn open_control_surfaces() {
     let mut app = Headless::start(EngineConfig::new(Root::of::<pixiu_ui::App>())).unwrap();
-    app.wait_for("流量路径").unwrap();
-    app.wait_for("已刷新").unwrap();
+    app.wait_for("出口流量").unwrap();
     for (button, title) in [
-        ("节点", "新增节点"),
-        ("分流", "Mihomo 配置"),
-        ("工具", "NetBird 管理"),
-        ("总览", "流量路径"),
+        ("出口", "添加节点"),
+        ("分流", "转发模式"),
+        ("设置", "网络账户"),
+        ("总览", "出口流量"),
     ] {
         app.press(&format!("role:button[{button}]")).unwrap();
         app.wait_for(title).unwrap();
@@ -20,9 +19,10 @@ fn open_control_surfaces() {
 #[test]
 fn rejects_an_invalid_proxy_before_contacting_the_daemon() {
     let mut app = Headless::start(EngineConfig::new(Root::of::<pixiu_ui::App>())).unwrap();
-    app.wait_for("已刷新").unwrap();
-    app.press("role:button[节点]").unwrap();
-    app.wait_for("新增节点").unwrap();
-    app.press("role:button[添加并应用]").unwrap();
+    app.press("role:button[出口]").unwrap();
+    app.wait_for("添加节点").unwrap();
+    app.press("role:button[添加节点]").unwrap();
+    app.wait_for("保存节点").unwrap();
+    app.press("role:button[保存节点]").unwrap();
     app.wait_for("节点名称无效").unwrap();
 }
