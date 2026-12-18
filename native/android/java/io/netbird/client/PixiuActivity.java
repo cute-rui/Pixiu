@@ -12,7 +12,6 @@ import com.longbridge.nsh.NshHostReply;
 import com.longbridge.nsh.NshView;
 import io.netbird.client.tool.*;
 import io.netbird.gomobile.android.Android;
-import io.netbird.gomobile.android.ConnectionListener;
 import io.netbird.gomobile.android.URLOpener;
 import io.netbird.gomobile.android.ErrListener;
 import org.json.JSONArray;
@@ -43,29 +42,19 @@ public final class PixiuActivity extends Activity {
             });
         }
     };
-    private volatile VPNService.MyLocalBinder vpn;
+    private volatile PixiuVpn.Session vpn;
     private boolean bound;
-    private volatile String ip = "", fqdn = "", state = "未连接";
 
     private void toast(String text) {
         runOnUiThread(() -> Toast.makeText(this,text,Toast.LENGTH_LONG).show());
     }
-    private final ConnectionListener listener = new ConnectionListener() {
-        public void onAddressChanged(String name,String address) { fqdn=name; ip=address; }
-        public void onConnected() { state="已连接"; }
-        public void onConnecting() { state="连接中"; }
-        public void onDisconnected() { state="未连接"; ip=""; fqdn=""; }
-        public void onDisconnecting() { state="断开中"; }
-        public void onStateChanged(long s) { if (s==Android.ClientStateNoNetwork) state="网络不可用"; }
-        public void onPeersListChanged(long count) {}
-    };
     private final URLOpener login = new URLOpener() {
-        public void onLoginSuccess() { state="连接中"; }
+        public void onLoginSuccess() { if (vpn!=null) vpn.state="连接中"; }
         public void open(String address,String code) {
             runOnUiThread(() -> {
                 Uri uri=Uri.parse(address);
                 if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return;
-                state="等待登录";
+                if (vpn!=null) vpn.state="等待登录";
                 if (code!=null && !code.isEmpty()) toast("设备代码  "+code);
                 try { startActivity(new Intent(Intent.ACTION_VIEW,uri)); }
                 catch (ActivityNotFoundException e) { toast("请安装浏览器以登录"); }
@@ -74,15 +63,13 @@ public final class PixiuActivity extends Activity {
     };
     private final ServiceConnection binding = new ServiceConnection() {
         public void onServiceConnected(ComponentName c,IBinder service) {
-            vpn=(VPNService.MyLocalBinder)service;
-            vpn.setConnectionStateListener(listener);
+            vpn=(PixiuVpn.Session)service;
             vpn.refreshForegroundState();
-            if (vpn.isLoginRequired()) state="需要登录";
-            else if (vpn.isRunning()) state="已连接";
+            if (vpn.isLoginRequired()) vpn.state="需要登录";
             vpn.syncPixiuSubscription(SrvAdoption.AUTO,null);
             checkIntent(getIntent());
         }
-        public void onServiceDisconnected(ComponentName c) {vpn=null;listener.onDisconnected();}
+        public void onServiceDisconnected(ComponentName c) {vpn=null;}
     };
     private void extend(NshHostReply reply) {
         vpn.extendAuthSession(login,false,new ErrListener() {
@@ -112,7 +99,7 @@ public final class PixiuActivity extends Activity {
         surface=new NshView(this);
         surface.handle("pixiu",this::handle);
         setContentView(surface);
-        bound=bindService(new Intent(this,VPNService.class),binding,BIND_AUTO_CREATE|BIND_ABOVE_CLIENT);
+        bound=bindService(new Intent(this,PixiuVpn.class),binding,BIND_AUTO_CREATE|BIND_ABOVE_CLIENT);
         surface.runRustApp("nsh");
     }
     @Override public void onBackPressed() {
@@ -123,7 +110,6 @@ public final class PixiuActivity extends Activity {
         worker.execute(() -> MDMBridge.refresh(this));
     }
     @Override protected void onDestroy() {
-        if (vpn!=null) vpn.removeConnectionStateListener();
         if (bound) unbindService(binding);
         worker.execute(terminal::disconnect);
         worker.shutdown();
@@ -131,8 +117,8 @@ public final class PixiuActivity extends Activity {
         super.onDestroy();
     }
     private void startVpn() {
-        startForegroundService(new Intent(this,VPNService.class).setAction(VPNService.INTENT_ACTION_START));
-        state="连接中";
+        startForegroundService(new Intent(this,PixiuVpn.class).setAction(VPNService.INTENT_ACTION_START));
+        if (vpn!=null) vpn.state="连接中";
         vpn.runEngine(login,false);
     }
     private void connect() {
@@ -151,7 +137,7 @@ public final class PixiuActivity extends Activity {
         String op=(String)args.get("op"),arg=(String)args.get("arg");
         if ("up".equals(op)||"down".equals(op)||"extend".equals(op)) {
             if (vpn==null) {reply.reject("服务正在启动，请稍后再试");return;}
-            if ("down".equals(op)) {state="断开中"; vpn.stopEngine();}
+            if ("down".equals(op)) {vpn.state="断开中"; vpn.stopEngine();}
             else if ("extend".equals(op)) {extend(reply); return;}
             else if (WifiBlacklist.listed(this)) {
                 new AlertDialog.Builder(this).setMessage(WifiBlacklist.warning(WifiBlacklist.currentSsid(this)))
@@ -187,56 +173,38 @@ public final class PixiuActivity extends Activity {
         var service=vpn;
         var policy=MDMBridge.restrictions(this);
         if (policy.features.disableNetworks &&
-                (op.endsWith("route")||op.equals("routes")||op.equals("store")||op.equals("apply")||op.equals("select")||op.equals("settings")))
+                (op.endsWith("-exit")||op.endsWith("route")||op.equals("routes")||op.equals("store")||op.equals("apply")||op.equals("select")||op.equals("settings")))
             throw new SecurityException();
         if(op.startsWith("ssh-")) return terminal.request(this,service,sshLogin,op,arg);
         if(op.equals("down")||op.equals("switch-profile")||op.equals("logout-profile")) terminal.disconnect();
         switch(op) {
             case "fetch": return fetch(arg);
             case "store":
-                if(!store.edit().putString("profile",arg).commit()) throw new java.io.IOException();
-                prefs.setPixiuNode("");
-                return result.put("message","已保存，请点选出口").put("selected","");
+                var saved = new JSONObject(arg);
+                if(!store.edit().putString("profile",saved.getString("profile")).commit()) throw new java.io.IOException();
+                if (!saved.getBoolean("keep")) prefs.setPixiuNode("");
+                return result.put("message","已保存").put("selected","");
             case "apply":
-                service.pixiuApplyProfile(arg);
+                service.apply(arg);
                 if(!store.edit().putString("profile",arg).commit()) throw new java.io.IOException();
                 return result.put("message","已应用配置").put("selected",prefs.getPixiuNode());
             case "select":
-                String yaml=store.getString("profile","");
-                if (!yaml.isEmpty()) service.pixiuApplyProfile(yaml);
-                try {
-                    service.pixiuSelectNode(arg);
-                } catch(Exception failure) {
-                    service.pixiuClearNode();
-                    prefs.setPixiuNode("");
-                    throw failure;
-                }
-                prefs.setPixiuNode(arg);
-                return result.put("profile",yaml).put("selected",arg).put("message","已切换出口");
+                return result.put("profile",service.select(arg)).put("selected",arg).put("message","已切换出口");
             case "clear":
-                service.pixiuClearNode();
-                prefs.setPixiuNode("");
+                if (service != null) service.clear();
+                else prefs.setPixiuNode("");
                 return result.put("selected","").put("message","已停用出口");
             case "logs": return result.put("output",service.pixiuLogs());
             case "details": return result.put("output",service.pixiuSupportLog());
             case "connections": case "close": case "settings":
                 return Android.pixiuControl(op,arg);
-            case "select-route":
-            case "deselect-route":
+            case "select-route": case "deselect-route":
+            case "select-exit": case "deselect-exit":
                 if(arg.trim().isEmpty()) throw new IllegalArgumentException();
-                if(op.equals("select-route")) {
-                    service.selectRoute(arg);
-                } else service.deselectRoute(arg);
+                service.route(arg, op.startsWith("select"), op.endsWith("-exit"));
                 // fall through
             case "routes":
-                var routes=service.networks();
-                JSONArray list=new JSONArray();
-                if(routes!=null) for(int i=0;i<routes.size();i++) {
-                    var r=routes.get(i);
-                    list.put(new JSONObject().put("selected",r.getIsSelected()).put("name",r.getName())
-                        .put("network",r.getNetwork()).put("status",r.getStatus()));
-                }
-                return result.put("routes",list);
+                return result.put("routes",service.routes());
             case "wifi":
                 prefs.setWifiBlacklist(arg);
                 return result.put("wifi",arg).put("message","已保存");
@@ -252,9 +220,14 @@ public final class PixiuActivity extends Activity {
                         .put("transferReceived",p.getBytesRx()).put("transferSent",p.getBytesTx())
                         .put("netbirdIpv6",p.getIPv6()).put("lastWireguardHandshake",p.getLastWireguardHandshake()));
                 }
-                String selected=prefs.getPixiuNode();
+                String selected=service==null?"":service.active;
+                String state=service==null?"未连接":service.state;
+                String fqdn=service==null?"":service.fqdn;
+                String ip=service==null?"":service.ip;
+                result.put("remembered",prefs.getPixiuNode());
                 return result.put("selected",selected).put("status",new JSONObject()
                     .put("fqdn",fqdn).put("netbirdIp",ip).put("daemonStatus",state)
+                    .put("exitNotice",service==null?"":service.notice)
                     .put("engine",selected.isEmpty()?"未指定":selected).put("peers",new JSONObject().put("details",peers)));
             default: return Account.request(this,service,op,arg);
         }

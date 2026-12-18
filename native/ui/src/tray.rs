@@ -41,7 +41,7 @@ pub(super) fn install(s: State) {
                 .disabled(busy)
                 .on_select(move || s.call(op, ""))
         };
-        let node = s.selected.get();
+        let node = s.netbird_exit().unwrap_or_else(|| s.selected.get());
         let tip = if node.is_empty() {
             "Pixiu".to_owned()
         } else {

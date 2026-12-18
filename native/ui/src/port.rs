@@ -1,6 +1,36 @@
 use pixiu_core::Profile;
 use serde_json::{Value, json};
 
+fn connected(status: &Value) -> bool {
+    matches!(
+        status["daemonStatus"].as_str(),
+        Some("Connected" | "已连接" | "connected")
+    )
+}
+
+pub fn is_exit(route: &Value) -> bool {
+    route["network"]
+        .as_str()
+        .unwrap_or("")
+        .split(',')
+        .any(|net| matches!(net.trim(), "0.0.0.0/0" | "::/0"))
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn validate_route(routes: &Value, name: &str, exit: bool) -> Result<(), String> {
+    if !name.is_empty()
+        && routes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| r["name"] == name && is_exit(r) == exit)
+    {
+        Ok(())
+    } else {
+        Err("路由已变化，请刷新后重试".into())
+    }
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     let arg = arg.to_owned();
@@ -12,7 +42,7 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
-    use anyhow::{Context, bail, ensure};
+    use anyhow::{Context, bail};
     use pixiu_core::desktop::{Desktop, fetch};
     use std::process::Command;
     if op == "check-release" {
@@ -20,6 +50,15 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
     }
     let d = Desktop::open()?;
     let nb = |args: &[&str]| d.netbird(args);
+    let list = || -> anyhow::Result<Value> { Ok(routes(&nb(&["networks", "list"])?).into()) };
+    let release_exits = || -> anyhow::Result<()> {
+        if d.nb_status().is_ok_and(|status| connected(&status)) {
+            for name in other_exits(&list()?, None) {
+                nb(&["networks", "deselect", "--", &name])?;
+            }
+        }
+        Ok(())
+    };
     let mut v = json!({});
     let text = match op {
         "load" | "status" | "start" | "stop" | "up" | "down" => {
@@ -32,6 +71,8 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                     nb(&["down"])?;
                 }
                 "start" => {
+                    d.check_wifi(false)?;
+                    release_exits()?;
                     d.start(false)?;
                 }
                 "stop" => d.stop()?,
@@ -45,6 +86,11 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             let mut status = d
                 .nb_status()
                 .unwrap_or_else(|e| json!({"daemonStatus":"不可用","notice":e.to_string()}));
+            v["routes"] = if connected(&status) {
+                list().unwrap_or_default()
+            } else {
+                json!([])
+            };
             status["engine"] = d.status()?.into();
             let mut selected = String::new();
             if status["engine"] != "stopped" {
@@ -104,7 +150,12 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 p.selector()
             }
             .ok_or_else(|| anyhow::anyhow!("需要 select 代理组"))?;
-            if d.status()? == "stopped" {
+            let stopped = d.status()? == "stopped";
+            if stopped {
+                d.check_wifi(false)?;
+            }
+            release_exits()?;
+            if stopped {
                 d.start(false)?;
             }
             d.select(group, arg)?;
@@ -123,19 +174,28 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             .spawn()?;
             return Ok(json!({"message":"已打开目录"}));
         }
-        "routes" | "select-route" | "deselect-route" => {
-            if op != "routes" {
-                ensure!(!arg.trim().is_empty(), "请输入网络名称");
-                if op == "select-route" {
-                    nb(&["networks", "select", "--append", "--", arg])?;
-                } else {
-                    nb(&["networks", "deselect", "--", arg])?;
+        "routes" => return Ok(json!({"routes":list()?})),
+        "select-route" | "deselect-route" | "select-exit" | "deselect-exit" => {
+            let before = list()?;
+            let exit = op.ends_with("-exit");
+            validate_route(&before, arg, exit).map_err(anyhow::Error::msg)?;
+            if op.starts_with("select") {
+                if exit {
+                    if d.status()? != "stopped" {
+                        d.stop()?;
+                    }
+                    for name in other_exits(&before, Some(arg)) {
+                        nb(&["networks", "deselect", "--", &name])?;
+                    }
                 }
-                if d.status()? != "stopped" {
-                    d.apply(&d.profile()?)?;
-                }
+                nb(&["networks", "select", "--append", "--", arg])?;
+            } else {
+                nb(&["networks", "deselect", "--", arg])?;
             }
-            return Ok(json!({"routes":routes(&nb(&["networks","list"])?) }));
+            if !exit && d.status()? != "stopped" {
+                d.apply(&d.profile()?)?;
+            }
+            return Ok(json!({"routes":list()?}));
         }
         "logs" => {
             if d.dir.join("mihomo.log").is_file() {
@@ -256,24 +316,37 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     }
     let mut arg = arg.to_owned();
     let mut op = op;
-    // A NetBird default route and a Mihomo exit cannot both own the
-    // mobile VPN. Preserve every selected private prefix during a handoff.
-    if matches!(op, "select" | "select-route") {
+    // Android serializes handoffs with auto-restore in the VPN service.
+    #[cfg(target_os = "ios")]
+    if matches!(
+        op,
+        "select" | "select-exit" | "deselect-exit" | "select-route" | "deselect-route"
+    ) {
         let state = host_call("pixiu", json!({"op":"routes","arg":""}))
             .await
             .map_err(|e| e.to_string())?;
-        let target = (op == "select-route").then_some(arg.as_str());
-        let (clear, remove) = handoff(&state, target);
-        if clear {
-            host_call("pixiu", json!({"op":"clear","arg":""}))
-                .await
-                .map_err(|e| e.to_string())?;
+        let routes = &state["routes"];
+        if op != "select" {
+            validate_route(routes, &arg, op.ends_with("-exit"))?;
         }
-        for name in remove {
-            host_call("pixiu", json!({"op":"deselect-route","arg":name}))
-                .await
-                .map_err(|e| e.to_string())?;
+        if matches!(op, "select" | "select-exit") {
+            let target = (op == "select-exit").then_some(arg.as_str());
+            if target.is_some() {
+                host_call("pixiu", json!({"op":"clear","arg":""}))
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            for name in other_exits(routes, target) {
+                host_call("pixiu", json!({"op":"deselect-route","arg":name}))
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
+        op = match op {
+            "select-exit" => "select-route",
+            "deselect-exit" => "deselect-route",
+            other => other,
+        };
     }
     if op == "subscribe" {
         let raw = host_call("pixiu", json!({"op":"fetch","arg":arg}))
@@ -282,17 +355,19 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
         arg = raw.as_str().ok_or("订阅内容无效")?.to_owned();
         op = "apply";
     }
+    #[cfg(target_os = "android")]
+    let mut keep_node = false;
     if op == "apply" {
         let p = Profile::parse(&arg).map_err(|e| e.to_string())?;
         arg = p.yaml().map_err(|e| e.to_string())?;
         let state = host_call("pixiu", json!({"op":"status","arg":""}))
             .await
             .map_err(|e| e.to_string())?;
-        let connected = matches!(
-            state["status"]["daemonStatus"].as_str(),
-            Some("Connected" | "已连接" | "connected")
-        );
-        let previous = state["selected"].as_str().unwrap_or("");
+        let connected = connected(&state["status"]);
+        let previous = state["remembered"]
+            .as_str()
+            .or_else(|| state["selected"].as_str())
+            .unwrap_or("");
         let valid = p
             .nodes()
             .as_array()
@@ -302,7 +377,11 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        if !connected || !valid {
+        if !connected || !valid || state["selected"] != previous {
+            #[cfg(target_os = "android")]
+            {
+                keep_node = valid;
+            }
             op = "store";
         }
     }
@@ -331,27 +410,36 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
             serde_json::from_str(raw.as_str().unwrap_or("")).map_err(|e| e.to_string())?;
         return Ok(json!({"traffic":c}));
     }
-    let mut result = host_call("pixiu", json!({"op":op,"arg":arg}))
+    let request = json!({"op":op,"arg":arg});
+    #[cfg(target_os = "android")]
+    let request = if op == "store" {
+        json!({"op":op,"arg":json!({"profile":arg, "keep":keep_node}).to_string()})
+    } else {
+        request
+    };
+    let mut result = host_call("pixiu", request)
         .await
         .map_err(|e| e.to_string())?;
     if op == "load" && result["profile"].as_str().unwrap_or("").is_empty() {
         result["profile"] = pixiu_core::DEFAULT.into();
     }
-    if matches!(op, "status" | "load")
-        && matches!(
-            result["status"]["daemonStatus"].as_str(),
-            Some("Connected" | "已连接" | "connected")
-        )
-    {
+    if matches!(op, "status" | "load") && connected(&result["status"]) {
+        result["routes"] = host_call("pixiu", json!({"op":"routes","arg":""}))
+            .await
+            .ok()
+            .and_then(|mut v| v.get_mut("routes").map(Value::take))
+            .unwrap_or_default();
         if let Ok(v) = host_call("pixiu", json!({"op":"connections","arg":""})).await {
             result["traffic"] = serde_json::from_str(v.as_str().unwrap_or("")).unwrap_or_default();
         }
     } else if matches!(op, "status" | "load") {
         result["traffic"] = Value::Null;
+        result["routes"] = json!([]);
     }
     if matches!(op, "apply" | "store") {
         result["profile"] = arg.into();
     }
+    #[cfg(target_os = "ios")]
     if matches!(op, "apply" | "select") {
         let p = Profile::parse(result["profile"].as_str().unwrap_or(pixiu_core::DEFAULT))
             .map_err(|e| e.to_string())?;
@@ -421,48 +509,32 @@ fn reads_cli_lists() {
     );
 }
 
-#[cfg(any(target_os = "ios", target_os = "android", test))]
-fn handoff(state: &Value, target: Option<&str>) -> (bool, Vec<String>) {
-    let defaults = state["routes"]
+#[cfg(any(not(target_os = "android"), test))]
+fn other_exits(routes: &Value, keep: Option<&str>) -> Vec<String> {
+    routes
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|route| {
-            route["network"]
-                .as_str()
-                .unwrap_or("")
-                .split(',')
-                .any(|net| matches!(net.trim(), "0.0.0.0/0" | "::/0"))
-        })
-        .collect::<Vec<_>>();
-    if let Some(route) = target {
-        if !defaults.iter().any(|r| r["name"] == route) {
-            return (false, vec![]);
-        }
-    }
-    (
-        target.is_some(),
-        defaults
-            .into_iter()
-            .filter(|r| r["selected"] == true)
-            .filter_map(|r| r["name"].as_str())
-            .filter(|name| Some(*name) != target)
-            .map(str::to_owned)
-            .collect(),
-    )
+        .filter(|r| is_exit(r) && r["selected"] == true)
+        .filter_map(|r| r["name"].as_str())
+        .filter(|name| Some(*name) != keep)
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]
 fn exit_handoff_leaves_private_routes_alone() {
-    let state = json!({"routes":[
+    let routes = json!([
         {"name":"private","network":"10.0.0.0/8","selected":true},
+        {"name":"dns","network":"*.example.net","selected":true},
         {"name":"primary","network":"0.0.0.0/0, ::/0","selected":true},
         {"name":"backup","network":"::/0","selected":false}
-    ]});
-    assert_eq!(handoff(&state, None), (false, vec!["primary".into()]));
-    assert_eq!(handoff(&state, Some("private")), (false, vec![]));
-    assert_eq!(
-        handoff(&state, Some("backup")),
-        (true, vec!["primary".into()])
-    );
+    ]);
+    assert_eq!(other_exits(&routes, None), vec!["primary"]);
+    assert!(other_exits(&routes, Some("primary")).is_empty());
+    assert_eq!(other_exits(&routes, Some("backup")), vec!["primary"]);
+    assert!(validate_route(&routes, "backup", true).is_ok());
+    assert!(validate_route(&routes, "private", true).is_err());
+    assert!(validate_route(&routes, "primary", false).is_err());
+    assert!(validate_route(&routes, "gone", true).is_err());
 }

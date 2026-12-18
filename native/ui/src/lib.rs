@@ -274,7 +274,9 @@ fn header(s: State) -> AnyElement {
                     "stop" => "正在停止",
                     "apply" | "apps-toggle" | "apps-mode" => "正在应用",
                     "subscribe" => "正在导入",
-                    "select" | "switch-profile" | "apps-use" => "正在切换",
+                    "select" | "select-exit" | "deselect-exit" | "switch-profile" | "apps-use" => {
+                        "正在切换"
+                    }
                     "copy-logs" => "正在复制",
                     "check-release" => "检查更新",
                     "open-release" => "打开下载",
@@ -296,6 +298,7 @@ fn header(s: State) -> AnyElement {
                 .then(|| glyph("activity", "流量详情", move || s.open(Activity)))
         }))
         .child(dynamic(move || match s.page.get() {
+            Nodes if s.netbird_tab.get() => Some(glyph("refresh", "刷新", move || s.refresh())),
             Nodes => Some(glyph("plus", "新增节点", move || {
                 s.open(AddNode(String::new()))
             })),

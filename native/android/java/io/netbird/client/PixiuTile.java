@@ -36,7 +36,7 @@ public final class PixiuTile extends TileService {
     }
     @Override public void onStartListening(){
         super.onStartListening();
-        if(!bound) bound=bindService(new Intent(this,VPNService.class),binding,BIND_AUTO_CREATE);
+        if(!bound) bound=bindService(new Intent(this,PixiuVpn.class),binding,BIND_AUTO_CREATE);
         refresh();
     }
     @Override public void onStopListening(){
@@ -52,7 +52,7 @@ public final class PixiuTile extends TileService {
             return;
         }
         if(vpn!=null && VpnService.prepare(this)==null && !vpn.isLoginRequired() && !WifiBlacklist.listed(this)){
-            startForegroundService(new Intent(this,VPNService.class).setAction(VPNService.INTENT_ACTION_START));
+            startForegroundService(new Intent(this,PixiuVpn.class).setAction(VPNService.INTENT_ACTION_START));
             vpn.runEngine(null,false);
             return;
         }

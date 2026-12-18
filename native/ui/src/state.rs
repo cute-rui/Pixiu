@@ -103,6 +103,8 @@ pub struct State {
     pub error: Signal<bool>,
     pub status: Signal<Value>,
     pub selected: Signal<String>,
+    pub routes: Signal<Value>,
+    pub netbird_tab: Signal<bool>,
     pub profile: Signal<String>,
     pub url: Signal<String>,
     pub wifi: Signal<String>,
@@ -123,6 +125,8 @@ impl State {
             error: signal(false),
             status: signal(Value::Null),
             selected: signal(String::new()),
+            routes: signal(json!([])),
+            netbird_tab: signal(false),
             profile: signal(String::new()),
             url: signal(String::new()),
             wifi: signal(String::new()),
@@ -139,6 +143,15 @@ impl State {
                 v["daemonStatus"].as_str(),
                 Some("Connected" | "已连接" | "connected")
             )
+        })
+    }
+    pub fn netbird_exit(self) -> Option<String> {
+        self.routes.with(|v| {
+            v.as_array()?
+                .iter()
+                .find(|r| port::is_exit(r) && r["selected"] == true)
+                .and_then(|r| r["name"].as_str())
+                .map(str::to_owned)
         })
     }
     pub fn running(self) -> bool {
@@ -185,6 +198,9 @@ impl State {
         self.message.set(String::new());
         self.output.set(String::new());
         self.data.set(Value::Null);
+        if page == Nodes {
+            self.netbird_tab.set(self.netbird_exit().is_some());
+        }
         self.page.set(page);
         self.refresh();
     }
@@ -306,8 +322,16 @@ impl State {
                                     self.back();
                                 }
                             }
-                        } else if matches!(op, "apply" | "select" | "clear" | "restore" | "server")
-                        {
+                        } else if matches!(
+                            op,
+                            "apply"
+                                | "select"
+                                | "clear"
+                                | "restore"
+                                | "server"
+                                | "select-exit"
+                                | "deselect-exit"
+                        ) {
                             self.call("status", "");
                         }
                         if let Some(msg) = v["message"].as_str() {
@@ -331,6 +355,9 @@ impl State {
     fn sync(self, v: &Value, current: bool) {
         if let Some(status) = v.get("status") {
             self.status.set(status.clone());
+        }
+        if let Some(routes) = v.get("routes") {
+            self.routes.set(routes.clone());
         }
         if let Some(stats) = v.get("traffic") {
             self.traffic.set(stats.clone());
@@ -382,7 +409,7 @@ impl State {
                     continue;
                 }
                 let op = match page {
-                    Home | Devices | Peer(_) => "status",
+                    Home | Devices | Peer(_) | Nodes => "status",
                     Activity => "connections",
                     Logs => "logs",
                     _ => continue,

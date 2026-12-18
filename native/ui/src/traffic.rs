@@ -45,9 +45,30 @@ pub fn page(s: State, page: Page) -> AnyElement {
 fn nodes(s: State) -> AnyElement {
     view()
         .gap_4()
+        .style_when(compact, |v| v.gap_2())
         .child(card().child(dynamic(move || {
-            let active = s.running();
+            let exit = s.netbird_exit();
+            let active = exit.is_some() || s.running();
             let name = s.selected.get();
+            let notice = s.status.get()["exitNotice"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            let detail = if let Some(route) = &exit {
+                format!("NetBird  ·  {route}")
+            } else if !notice.is_empty() {
+                notice
+            } else if active {
+                if name.is_empty() {
+                    "Mihomo  ·  按规则选择".into()
+                } else {
+                    format!("Mihomo  ·  {name}")
+                }
+            } else if PHONE && !s.connected() {
+                "连接内网后选择出口".into()
+            } else {
+                "选择一个节点作为公网出口".into()
+            };
             row(
                 "world",
                 if active {
@@ -55,33 +76,108 @@ fn nodes(s: State) -> AnyElement {
                 } else {
                     "出口已停用"
                 },
-                if active {
-                    if name.is_empty() {
-                        "按规则选择".into()
-                    } else {
-                        name
-                    }
-                } else if PHONE {
-                    "连接内网后点选下方节点".into()
-                } else {
-                    "启用后按当前配置转发".into()
-                },
+                detail,
                 switch(active),
                 move || {
-                    if PHONE {
-                        if active {
-                            s.call("clear", "");
-                        } else if !s.connected() {
-                            s.open(Home)
-                        } else {
-                            s.fail("请选择下方节点以启用出口");
-                        }
+                    if let Some(route) = &exit {
+                        s.call("deselect-exit", route);
+                    } else if active {
+                        s.call(if PHONE { "clear" } else { "stop" }, "");
+                    } else if !s.connected() && (PHONE || s.netbird_tab.get_untracked()) {
+                        s.open(Home);
+                    } else if !PHONE && !s.netbird_tab.get_untracked() {
+                        s.call("start", "");
                     } else {
-                        s.call(if active { "stop" } else { "start" }, "");
+                        s.fail("请选择下方节点以启用出口");
                     }
                 },
             )
         })))
+        .child(dynamic(move || {
+            let nb = s.netbird_tab.get();
+            segment(vec![
+                ("Mihomo", !nb, Box::new(move || s.netbird_tab.set(false))),
+                ("NetBird", nb, Box::new(move || s.netbird_tab.set(true))),
+            ])
+        }))
+        .child(dynamic(move || {
+            if s.netbird_tab.get() {
+                netbird_nodes(s)
+            } else {
+                mihomo_nodes(s)
+            }
+        }))
+        .into_element()
+}
+
+fn netbird_nodes(s: State) -> AnyElement {
+    if !s.connected() {
+        return card()
+            .child(link(s, Home, "连接内网", "连接后查看 NetBird 出口节点"))
+            .into_element();
+    }
+    let routes = s.routes.get();
+    let mut exits: Vec<_> = routes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| port::is_exit(r))
+        .collect();
+    exits.sort_by_key(|r| r["name"].as_str());
+    if exits.is_empty() {
+        let hint = if routes.is_null() {
+            "暂时无法读取出口，请刷新重试。"
+        } else {
+            "当前网络没有分配 IPv4 或 IPv6 默认路由。"
+        };
+        return card()
+            .child(empty("world", "暂无 NetBird 出口", hint))
+            .into_element();
+    }
+    view()
+        .gap_3()
+        .child(title(format!("NetBird 出口   {}", exits.len())))
+        .child(card().children(exits.iter().enumerate().map(|(i, r)| {
+            let name = shown(&r["name"]);
+            let selected = r["selected"] == true;
+            let family = match r["network"].as_str().unwrap_or("") {
+                "0.0.0.0/0" => "IPv4",
+                "::/0" => "IPv6",
+                _ => "IPv4 + IPv6",
+            };
+            let detail = match r["peer"].as_str().filter(|p| !p.is_empty()) {
+                Some(peer) => format!("{family}  ·  {peer}"),
+                None => format!("{family}  ·  默认路由"),
+            };
+            view().child((i > 0).then(line)).child(row(
+                "mesh",
+                name.clone(),
+                detail,
+                if selected {
+                    icon("ok", TEAL, 20.)
+                } else {
+                    view().into_element()
+                },
+                move || {
+                    s.call(
+                        if selected {
+                            "deselect-exit"
+                        } else {
+                            "select-exit"
+                        },
+                        &name,
+                    )
+                },
+            ))
+        })))
+        .child(note("选择 NetBird 出口会停用 Mihomo，内网路由保持不变。"))
+        .into_element()
+}
+
+fn mihomo_nodes(s: State) -> AnyElement {
+    view()
+        .gap_4()
+        .style_when(compact, |v| v.gap_2())
         .child(
             card()
                 .child(link(s, Import, "导入订阅", "从地址或 YAML 载入"))
@@ -96,7 +192,11 @@ fn nodes(s: State) -> AnyElement {
                 .map(|p| p.nodes())
                 .unwrap_or(json!([]));
             let entries = list.as_array().cloned().unwrap_or_default();
-            let selected = s.selected.get();
+            let selected = if s.netbird_exit().is_some() {
+                String::new()
+            } else {
+                s.selected.get()
+            };
             if entries.is_empty() {
                 return card()
                     .child(empty(
@@ -564,4 +664,47 @@ fn editor(s: State, key: &'static str) -> AnyElement {
             }
         }))
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn ExitPicker() -> impl IntoElement {
+        app_window().id("main").content(|| {
+            let s = State::new();
+            provide_context(s);
+            s.status
+                .set(json!({"daemonStatus":"Connected","engine":"stopped"}));
+            s.routes.set(json!([
+                {"name":"LAN","network":"10.0.0.0/8","selected":true},
+                {"name":"Gateway","network":"0.0.0.0/0, ::/0","selected":true},
+                {"name":"Other","network":"::/0","selected":false}
+            ]));
+            view()
+                .child(view().test_id("picker").child(nodes(s)))
+                .child(view().test_id("routes").child(dashboard::routes(s)))
+        })
+    }
+
+    #[test]
+    fn default_routes_are_only_in_the_netbird_exit_list() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<ExitPicker>())).unwrap();
+        app.wait_for("NetBird  ·  Gateway").unwrap();
+        app.wait_for("id:routes >> role:button[LAN]").unwrap();
+        assert_eq!(app.screen().count("role:button[Gateway]").unwrap(), 0);
+        app.press("role:button[NetBird]").unwrap();
+        app.wait_for("id:picker >> role:button[Gateway]").unwrap();
+        app.wait_for("id:picker >> role:button[Other]").unwrap();
+        assert_eq!(
+            app.screen().count("id:picker >> role:button[LAN]").unwrap(),
+            0
+        );
+        app.press("role:button[Mihomo]").unwrap();
+        app.wait_for("导入订阅").unwrap();
+        app.wait_for("NetBird  ·  Gateway").unwrap();
+    }
 }

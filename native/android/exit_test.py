@@ -8,12 +8,11 @@ import uuid
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-from navigation import adb, find
+from navigation import adb, find, screen, press
 
 app="io.github.cute_rui.pixiu"
 root=Path(os.environ["RUNNER_TEMP"])
 data="/data/user/0/"+app
-token=uuid.uuid4().hex
 
 def setup():
     # Secrets never appear in apk assets, command arguments or screenshots.
@@ -42,6 +41,7 @@ def setup():
     adb("shell","am","start","-W","-n",app+"/io.netbird.client.PixiuActivity")
 
 def probe():
+    token=uuid.uuid4().hex
     # Use the guest shell UID. The VPN owner is intentionally outside the tunnel.
     cmd=(f"(printf 'GET /anything/{token} HTTP/1.0\\r\\nHost:httpbin.org\\r\\nConnection:close\\r\\n\\r\\n'; "
          "sleep 5) | toybox nc -w 10 -q 10 probe.pixiu.test 80")
@@ -50,6 +50,41 @@ def probe():
         return token.encode() in result.stdout
     except subprocess.TimeoutExpired:
         return False
+
+def expect_exit(phase):
+    for _ in range(9):
+        if probe():
+            print(phase, "DNS and HTTP returned the expected token through the SS exit",flush=True)
+            return
+        time.sleep(2)
+    raise RuntimeError(phase+" did not return the token")
+
+def switch_back_from_netbird():
+    find("出口",True)
+    find("NetBird",True)
+    # An exit route is optional on the CI account. Never print route names.
+    for _ in range(10):
+        time.sleep(1)
+        ui=screen()
+        for node in ui.iter("node"):
+            label=node.get("text") or node.get("content-desc","")
+            if label=="暂无 NetBird 出口":
+                print("No NetBird default route assigned to this peer",flush=True)
+                return
+            if label.startswith(("IPv4","IPv6")):
+                press(node)
+                for _ in range(15):
+                    time.sleep(1)
+                    if any(" ".join(n.get(k,"").split()).startswith("NetBird ·")
+                           for n in screen().iter("node") for k in ("text","content-desc")):
+                        break
+                else:
+                    raise RuntimeError("Failed to hand off to a NetBird default route")
+                find("Mihomo",True)
+                find("sjc",True)
+                expect_exit("NetBird to Mihomo")
+                return
+    raise RuntimeError("Could not read the NetBird exit list")
 
 try:
     setup()
@@ -61,16 +96,21 @@ try:
     print("NetBird connected",flush=True)
     time.sleep(5)
     find("出口",True)
+    find("Mihomo",True)
     find("sjc",True)
     find("出口已启用",attempts=24)
-    print("Exit selected in Pixiu",flush=True)
-    for _ in range(9):
-        if probe():
-            print("DNS and HTTP returned the expected token through the SS exit")
-            break
-        time.sleep(2)
-    else:
-        raise RuntimeError("Exit did not return the token")
+    expect_exit("Initial selection")
+    find("总览",True)
+    find("断开连接",True)
+    find("连接网络",True,attempts=30)
+    find("已连接",attempts=40)
+    expect_exit("Reconnect without selecting another node")
+    adb("shell","am","force-stop",app)
+    adb("shell","am","start","-W","-n",app+"/io.netbird.client.PixiuActivity")
+    find("连接网络",True)
+    find("已连接",attempts=40)
+    expect_exit("Cold start with saved exit")
+    switch_back_from_netbird()
 finally:
     subprocess.run(["adb","shell","pm","clear",app],capture_output=True)
     for filename in ["device-material","peer-material","netbird.cfg","pixiu.native.xml","sjc-profile.yaml"]:

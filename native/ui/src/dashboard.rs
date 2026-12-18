@@ -182,14 +182,25 @@ pub fn home(s: State) -> AnyElement {
                 .child(dynamic(move || {
                     let selected = s.selected.get();
                     let running = s.running();
-                    let heading = if !running {
+                    let route = s.netbird_exit();
+                    let notice = s.status.get()["exitNotice"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_owned();
+                    let heading = if let Some(name) = &route {
+                        name.clone()
+                    } else if !running {
                         "公网出口".to_owned()
                     } else if selected.is_empty() {
                         "Mihomo".into()
                     } else {
                         selected
                     };
-                    let sub = if running {
+                    let sub = if route.is_some() {
+                        "NetBird 出口"
+                    } else if !notice.is_empty() {
+                        &notice
+                    } else if running {
                         "Mihomo 正在运行"
                     } else if PHONE {
                         "选择节点以启用出口"
@@ -386,9 +397,24 @@ pub fn routes(s: State) -> AnyElement {
     view()
         .gap_4()
         .child(sections(s, false))
+        .child(card().child(row(
+            "world",
+            "NetBird 出口",
+            "在出口页切换默认路由",
+            icon("next", MUTED, 17.),
+            move || {
+                s.open(Nodes);
+                s.netbird_tab.set(true);
+            },
+        )))
         .child(dynamic(move || {
-            let data = s.data.get();
-            let routes = data["routes"].as_array().cloned().unwrap_or_default();
+            let data = s.routes.get();
+            let routes: Vec<_> = data
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| !port::is_exit(r))
+                .collect();
             card()
                 .child(routes.is_empty().then(|| {
                     empty(
