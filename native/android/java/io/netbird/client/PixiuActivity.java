@@ -123,15 +123,19 @@ public final class PixiuActivity extends Activity {
         surface.destroy();
         super.onDestroy();
     }
+    private void startVpn() {
+        startForegroundService(new Intent(this,VPNService.class).setAction(VPNService.INTENT_ACTION_START));
+        vpn.runEngine(login,false);
+    }
     private void connect() {
         if(vpn==null) return;
         Intent intent=vpn.prepareVpnIntent(this);
-        if(intent==null) vpn.runEngine(login,false);
+        if(intent==null) startVpn();
         else startActivityForResult(intent,CONSENT);
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(request==CONSENT && result==RESULT_OK && vpn!=null) vpn.runEngine(login,false);
+        if(request==CONSENT && result==RESULT_OK && vpn!=null) startVpn();
         else if(request==CONSENT) toast("未授权 VPN");
     }
     private void handle(Object data,NshHostReply reply) {
@@ -180,13 +184,13 @@ public final class PixiuActivity extends Activity {
             case "select":
                 String yaml=store.getString("profile","");
                 if (!yaml.isEmpty()) service.pixiuApplyProfile(yaml);
-                var nets=service.networks();
-                if(nets!=null) for(int i=0;i<nets.size();i++){
-                    var r=nets.get(i);
-                    if(r.getIsSelected() && ("0.0.0.0/0".equals(r.getNetwork())||"::/0".equals(r.getNetwork())))
-                        service.deselectRoute(r.getName());
+                try {
+                    service.pixiuSelectNode(arg);
+                } catch(Exception failure) {
+                    service.pixiuClearNode();
+                    prefs.setPixiuNode("");
+                    throw failure;
                 }
-                service.pixiuSelectNode(arg);
                 prefs.setPixiuNode(arg);
                 return result.put("profile",yaml).put("selected",arg).put("message","已切换出口");
             case "clear":
@@ -201,14 +205,6 @@ public final class PixiuActivity extends Activity {
             case "deselect-route":
                 if(arg.trim().isEmpty()) throw new IllegalArgumentException();
                 if(op.equals("select-route")) {
-                    var all=service.networks();
-                    if(all!=null) for(int i=0;i<all.size();i++) {
-                        var n=all.get(i);
-                        if(arg.equals(n.getName()) && ("0.0.0.0/0".equals(n.getNetwork())||"::/0".equals(n.getNetwork()))) {
-                            service.pixiuClearNode();
-                            prefs.setPixiuNode("");
-                        }
-                    }
                     service.selectRoute(arg);
                 } else service.deselectRoute(arg);
                 // fall through

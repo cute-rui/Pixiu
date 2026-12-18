@@ -589,6 +589,14 @@ impl Desktop {
         self.api("PUT", &Self::group_path(group)?, Some(json!({"name":node})))?;
         Ok(())
     }
+    pub fn close_connection(&self, id: &str) -> Result<()> {
+        ensure!(
+            !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
+            "连接 ID 无效"
+        );
+        self.api("DELETE", &format!("/connections/{id}"), None)?;
+        Ok(())
+    }
     pub fn logs(&self) -> Result<String> {
         let mut f = fs::File::open(self.dir.join("mihomo.log"))?;
         let len = f.metadata()?.len();

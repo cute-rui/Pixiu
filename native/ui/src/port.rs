@@ -184,11 +184,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
         ])?,
         "close" | "connections" => {
             if op == "close" {
-                ensure!(
-                    !arg.is_empty() && arg.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
-                    "连接 ID 无效"
-                );
-                d.api("DELETE", &format!("/connections/{arg}"), None)?;
+                d.close_connection(arg)?;
             }
             let c = if d.status()? == "stopped" {
                 Value::Null
@@ -270,6 +266,25 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     use nsh_core::prelude::host_call;
     let mut arg = arg.to_owned();
     let mut op = op;
+    // A NetBird default route and a Mihomo exit cannot both own the
+    // mobile VPN. Preserve every selected private prefix during a handoff.
+    if matches!(op, "select" | "select-route") {
+        let state = host_call("pixiu", json!({"op":"routes","arg":""}))
+            .await
+            .map_err(|e| e.to_string())?;
+        let target = (op == "select-route").then_some(arg.as_str());
+        let (clear, remove) = handoff(&state, target);
+        if clear {
+            host_call("pixiu", json!({"op":"clear","arg":""}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        for name in remove {
+            host_call("pixiu", json!({"op":"deselect-route","arg":name}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+    }
     if op == "subscribe" {
         let raw = host_call("pixiu", json!({"op":"fetch","arg":arg}))
             .await
@@ -299,6 +314,15 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
         }
         if !connected || !valid {
             op = "store";
+        }
+    }
+    #[cfg(target_os = "ios")]
+    if matches!(op, "connections" | "logs" | "details") {
+        let state = host_call("pixiu", json!({"op":"status","arg":""}))
+            .await
+            .map_err(|e| e.to_string())?;
+        if state["status"]["daemonStatus"] != "Connected" {
+            return Ok(json!({"traffic":null,"output":""}));
         }
     }
     if matches!(op, "connections" | "close") {
@@ -404,5 +428,51 @@ fn reads_cli_lists() {
     assert_eq!(
         list[1],
         json!({"name":"dns","network":"a, b","selected":true})
+    );
+}
+
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+fn handoff(state: &Value, target: Option<&str>) -> (bool, Vec<String>) {
+    let defaults = state["routes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|route| {
+            route["network"]
+                .as_str()
+                .unwrap_or("")
+                .split(',')
+                .any(|net| matches!(net.trim(), "0.0.0.0/0" | "::/0"))
+        })
+        .collect::<Vec<_>>();
+    if let Some(route) = target {
+        if !defaults.iter().any(|r| r["name"] == route) {
+            return (false, vec![]);
+        }
+    }
+    (
+        target.is_some(),
+        defaults
+            .into_iter()
+            .filter(|r| r["selected"] == true)
+            .filter_map(|r| r["name"].as_str())
+            .filter(|name| Some(*name) != target)
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+#[test]
+fn exit_handoff_leaves_private_routes_alone() {
+    let state = json!({"routes":[
+        {"name":"private","network":"10.0.0.0/8","selected":true},
+        {"name":"primary","network":"0.0.0.0/0, ::/0","selected":true},
+        {"name":"backup","network":"::/0","selected":false}
+    ]});
+    assert_eq!(handoff(&state, None), (false, vec!["primary".into()]));
+    assert_eq!(handoff(&state, Some("private")), (false, vec![]));
+    assert_eq!(
+        handoff(&state, Some("backup")),
+        (true, vec!["primary".into()])
     );
 }

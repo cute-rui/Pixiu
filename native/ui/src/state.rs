@@ -89,6 +89,9 @@ impl Page {
 
 #[derive(Clone, Copy)]
 pub struct State {
+    // Dynamic rows and navigation buttons are disposed as soon as the active
+    // page changes. Their requests must still finish and clear the busy flag.
+    owner: Owner,
     pub page: Signal<Page>,
     pub stack: Signal<Vec<Page>>,
     pub busy: Signal<bool>,
@@ -108,6 +111,7 @@ pub struct State {
 impl State {
     pub fn new() -> Self {
         Self {
+            owner: Owner::current(),
             page: signal(Home),
             stack: signal(vec![]),
             busy: signal(false),
@@ -167,8 +171,10 @@ impl State {
     }
     fn show(self, page: Page) {
         if matches!(self.page.get_untracked(), Ssh(_)) {
-            spawn(async {
-                let _ = port::execute("ssh-end", "").await;
+            self.owner.run(|| {
+                spawn(async {
+                    let _ = port::execute("ssh-end", "").await;
+                })
             });
         }
         self.query.set(String::new());
@@ -224,56 +230,60 @@ impl State {
         self.error.set(false);
         self.message.set(String::new());
         self.serial.update(|x| *x += 1);
-        spawn(async move {
-            let result = port::execute(op, &arg).await;
-            self.busy.set(false);
-            let moved = self.page.get_untracked() != from;
-            if moved {
-                self.refresh();
-            }
-            match result {
-                Err(e) if !moved => self.fail(e),
-                Ok(v) => {
-                    self.sync(&v, !moved);
-                    if moved {
-                        return;
-                    }
-                    if leave {
-                        match from {
-                            Confirm("drop-node" | "restore", _) => self.root(Nodes),
-                            Confirm("remove-profile" | "logout-profile", _) => {
-                                self.stack.update(|st| {
-                                    st.pop();
-                                });
-                                self.back();
-                            }
-                            Confirm("psk", _) => {
-                                self.stack.update(|st| {
-                                    st.pop();
-                                });
-                                self.back();
-                            }
-                            _ => {
-                                self.back();
-                            }
-                        }
-                    } else if matches!(op, "apply" | "select" | "clear" | "restore" | "server") {
-                        self.call("status", "");
-                    }
-                    if let Some(msg) = v["message"].as_str() {
-                        if !msg.is_empty() && msg != "已完成" {
-                            self.message.set(msg.to_string());
-                            let ticket = self.serial.get_untracked();
-                            timer(Duration::from_secs(3)).await;
-                            if ticket == self.serial.get_untracked() && !self.error.get_untracked()
-                            {
-                                self.message.set(String::new());
-                            }
-                        }
-                    }
+        self.owner.run(|| {
+            spawn(async move {
+                let result = port::execute(op, &arg).await;
+                self.busy.set(false);
+                let moved = self.page.get_untracked() != from;
+                if moved {
+                    self.refresh();
                 }
-                _ => {}
-            }
+                match result {
+                    Err(e) if !moved => self.fail(e),
+                    Ok(v) => {
+                        self.sync(&v, !moved);
+                        if moved {
+                            return;
+                        }
+                        if leave {
+                            match from {
+                                Confirm("drop-node" | "restore", _) => self.root(Nodes),
+                                Confirm("remove-profile" | "logout-profile", _) => {
+                                    self.stack.update(|st| {
+                                        st.pop();
+                                    });
+                                    self.back();
+                                }
+                                Confirm("psk", _) => {
+                                    self.stack.update(|st| {
+                                        st.pop();
+                                    });
+                                    self.back();
+                                }
+                                _ => {
+                                    self.back();
+                                }
+                            }
+                        } else if matches!(op, "apply" | "select" | "clear" | "restore" | "server")
+                        {
+                            self.call("status", "");
+                        }
+                        if let Some(msg) = v["message"].as_str() {
+                            if !msg.is_empty() && msg != "已完成" {
+                                self.message.set(msg.to_string());
+                                let ticket = self.serial.get_untracked();
+                                timer(Duration::from_secs(3)).await;
+                                if ticket == self.serial.get_untracked()
+                                    && !self.error.get_untracked()
+                                {
+                                    self.message.set(String::new());
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            })
         });
     }
     fn sync(self, v: &Value, current: bool) {

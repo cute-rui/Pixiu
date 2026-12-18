@@ -48,12 +48,29 @@ pub fn icon(key: &str, color: u32, size: f32) -> AnyElement {
         .into_element()
 }
 pub fn landscape() -> AnyElement {
-    svg(ImageSrc::svg_markup(include_str!("range.svg")))
-        .absolute()
-        .right_0()
-        .top_0()
-        .h(relative(1.))
-        .w(relative(0.95))
-        .style_when(wide, |v| v.w(relative(0.78)))
-        .into_element()
+    dynamic(|| {
+        // The hills fill the available width. Compensate the sun and route
+        // markers so they stay circular as the window changes proportions.
+        let (width, height) = if wide() {
+            ((window().width.0 - 258.) * 0.78, 198.)
+        } else {
+            ((window().width.0 - 32.) * 0.95, 177.)
+        };
+        let width = width.clamp(1., 710.);
+        let scale = (680. * height / (240. * width)).clamp(0.7, 1.8);
+        let mut art = include_str!("range.svg").to_owned();
+        for r in [123, 94, 70, 49, 4] {
+            art = art.replace(
+                &format!("rx=\"{r}\""),
+                &format!("rx=\"{}\"", r as f32 * scale),
+            );
+        }
+        svg(ImageSrc::svg_markup(&art))
+            .absolute()
+            .right_0()
+            .top_0()
+            .h(relative(1.))
+            .w(px(width))
+    })
+    .into_element()
 }

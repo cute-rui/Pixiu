@@ -7,10 +7,10 @@
   </defs>
   <path fill="url(#sky)" d="M0 0H680V240H0Z"/>
   <g fill="none" stroke="#d3ffee" stroke-opacity=".21">
-    <circle cx="508" cy="107" r="123"/><circle cx="508" cy="107" r="94"/><circle cx="508" cy="107" r="70"/>
+    <ellipse cx="508" cy="107" rx="123" ry="123"/><ellipse cx="508" cy="107" rx="94" ry="94"/><ellipse cx="508" cy="107" rx="70" ry="70"/>
     <path d="M198 116Q397 -1 690 102M269 79Q463 -12 648 84" stroke-dasharray="3 6"/>
   </g>
-  <circle cx="508" cy="107" r="49" fill="url(#sun)"/>
+  <ellipse cx="508" cy="107" rx="49" ry="49" fill="url(#sun)"/>
   <g fill="#d7f9da"><circle cx="654" cy="30" r="1"/><circle cx="352" cy="40" r="1.2"/><circle cx="399" cy="75" r="1.5"/><circle cx="624" cy="70" r="1"/><path d="M596 37h12m-6 -6v12M425 27h6m-3 -3v6" stroke="#c5f9e7"/></g>
   <path fill="#7fbeb1" d="M65 200L200 127 265 157 402 92 427 107 450 96 467 103 490 94 530 118 636 60 680 73V240H0Z"/>
   <path fill="#b7e0c7" d="M354 118L402 92 427 107 403 101 391 110 393 102ZM597 82L636 60 663 68 641 66 622 75 630 67Z"/>
@@ -30,6 +30,6 @@
     <path d="M0 259Q162 187 275 225T500 266T694 205"/>
   </g>
   <path d="M257 164Q347 57 480 136T634 91" stroke="#d2ffe3" stroke-width="1.6" fill="none" stroke-dasharray="3 4"/>
-  <g fill="#edffdf" stroke="#dcffe9" stroke-opacity=".3" stroke-width="9"><circle cx="257" cy="164" r="4"/><circle cx="480" cy="136" r="4"/><circle cx="634" cy="91" r="4"/></g>
+  <g fill="#edffdf" stroke="#dcffe9" stroke-opacity=".3" stroke-width="9"><ellipse cx="257" cy="164" rx="4" ry="4"/><ellipse cx="480" cy="136" rx="4" ry="4"/><ellipse cx="634" cy="91" rx="4" ry="4"/></g>
   <path fill="url(#mist)" d="M0 0H680V240H0Z"/>
 </svg>

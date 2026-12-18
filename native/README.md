@@ -1,24 +1,23 @@
-# Pixiu Native
+# Pixiu 使用指南
 
-Native Shell 0.10 renders one Rust UI on Linux, Windows, macOS, Android and iOS. The Rust CLI and the GUI use the same profile parser and desktop control code. This workspace builds independently of Verge, the Go CLI and the rolling prerelease. The new artifacts are development builds.
+从 [main 构建](https://github.com/cute-rui/Pixiu/releases/tag/prerelease) 下载适合设备的文件。桌面包内含 Pixiu 界面、Rust CLI 和两个上游命令行程序。移动端使用系统 VPN 服务。完整平台要求见[安装说明](https://github.com/cute-rui/Pixiu#install)。
 
-## Trying a CI build
+## 首次连接
 
-The [NSH prerelease](https://github.com/cute-rui/Pixiu/releases/tag/nsh-prerelease) tracks native builds on `feature/nsh-rust`. Desktop archives include the UI and CLI. Android release splits use the Pixiu signing key and application ID (`io.github.cute_rui.pixiu`), so installing one may replace the main build. Choose arm64-v8a for most phones or x86_64 for an emulator. The debug APK remains a separate Actions artifact. Check the linked run for smoke test results.
+1. 桌面版先把整个目录解压到固定位置。已有 NetBird 后台服务时，打开 Pixiu 即可查看状态。新设备可点“设置服务”。如果系统拒绝安装，请在管理员终端中进入程序目录，先执行 `./netbird service install`，再执行 `./netbird service start`。Windows 使用 `.\netbird.exe`。Linux 和 macOS 可在这两条服务命令前加 `sudo`。日常使用普通用户启动 Pixiu。
+2. 点“连接网络”，按浏览器提示登录。自建网络可先在“设置 → 管理服务器”输入服务器地址，或使用管理员提供的设置密钥。手机首次启动需要授权 VPN。
+3. 在“内网”查看设备详情和选择路由。Android 的设备详情可打开 SSH 终端。首次连接普通 SSH 服务器时，请与管理员核对指纹。离开终端会关闭连接。
+4. 在“出口”导入受信任的订阅、粘贴 YAML 或添加 SS、SOCKS5、HTTP 节点。手机上请先连接内网再点选出口。保存配置后可随时在列表中换节点。
+5. 在“分流”选择规则、全局或直连。可点选 DNS 解析器、添加域名或网段规则，或在“高级配置”维护规则集、代理组、嗅探、hosts 和 YAML。快捷规则优先于已有的宽泛规则。
+6. 在“设置 → 活动连接”按目标查找并关闭连接。在“运行日志”选择日志等级和搜索事件。桌面版侧栏可直接打开这两页。退出桌面窗口会保留已启动的后台服务。
 
-Download the artifact for your system from the **native** workflow. On Unix extract the inner tarball too so the executable bits are preserved. Start `pixiu-ui` in the same environment as the CLI. Linux requires GTK 4.14 or newer and a CJK font for the Chinese UI. The macOS and Windows binaries are unsigned.
+Android 支持应用分流和快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需连接规则。“Wi-Fi 限制”记录需确认的网络，识别 SSID 可能需要系统定位权限。设备管理策略可能锁定部分操作。
 
-Install the official NetBird client including its service and Mihomo. Make `netbird`, `netbird-ui` and `mihomo` available on PATH, or set `netbird_binary` and `mihomo_binary` in the shared `pixiu.toml`. On macOS install NetBird.app. The desktop app runs with your privileges. Its tray menu controls both services and can bring the window to the front. Quitting the UI leaves running services alone. For proxy-only operation turn off `tun.enable` before starting Mihomo. TUN mode requires the appropriate OS network privileges. Avoid running two clients on the same ports.
+## 配置
 
-Android's debug APK uses the test application ID `io.netbird.client` with arm64-v8a and x86_64 libraries. It may conflict with an existing installation with that ID. Use a separate device or emulator instead of uninstalling an existing VPN profile. The iOS artifact is an arm64 simulator app. A simulator cannot validate a real packet tunnel. App Store distribution, signing, entitlements and device provisioning are separate from these builds.
+桌面版读取系统配置目录下的 `pixiu.toml`，其中 `netbird_binary` 和 `mihomo_binary` 可指定其他可执行文件的绝对路径。默认优先使用同目录下的随包程序，其次是 PATH。新建配置默认只监听本地混合代理端口 7890。TUN 需要系统网络管理权限。不要同时运行占用相同端口的其他程序。
 
-## Configuration and controls
-
-- Desktop and CLI read the existing `pixiu.toml` in the OS configuration directory. `pixiu-native/` next to it contains the editable `profile.yaml`, derived `config.yaml`, controller key, process identity and Mihomo log. These files and the full YAML editor can contain secrets. Import only trusted profiles. Do not attach the directory to a bug report.
-- Connect NetBird first. The dashboard reads the daemon status. Select a non-default route in 路由. In 节点, import a subscription or add an SS, SOCKS5 or HTTP endpoint. For SS the username field takes the cipher. On desktop start Mihomo and then select the exit. On mobile select the exit after VPN consent. The system VPN owns mobile TUN settings.
-- 分流 edits DNS, ordered exceptions, rule mode, hosts, sniffing, rule providers, proxy groups, proxy providers and raw YAML. A quick rule replaces a matching exception and precedes broader rules. Desktop runtime generation excludes the overlay, non-default selected prefixes and IP endpoints, pins overlay nodes to the configured interface and sends the overlay suffix to the system resolver. Reapply after external topology changes. Mobile uses the VPN service's route and DNS ownership.
-- 连接 displays live flows and accepts an ID to close a flow. 日志 filters recent output. 工具 manages Wi-Fi restrictions and diagnostics. 完整 NetBird 客户端 keeps onboarding, SSH, native profile management, SSO, policy and platform-specific settings available in their upstream UI. The native controls do not replace the operating system VPN permission screens.
-- Desktop subscription discovery uses the management host's `_pixiu._tcp` record. Review the proposed address before importing. A manual import saves a snapshot. `pixiu update` uses `remote` in the TOML file. Keep that field empty when using a manually edited profile exclusively.
+同级的 `pixiu-native/` 保存编辑中的 `profile.yaml`、派生的 `config.yaml`、运行记录、控制器密钥和日志。配置文件与订阅地址可能包含凭据，请勿直接上传。桌面端可另存和恢复本地配置。通过管理服务器的 `_pixiu._tcp` 记录发现订阅时，请核对地址后再导入。CLI 的 `pixiu update` 读取 TOML 中的 `remote`。只使用手动配置时可将该字段留空。
 
 ## Rust CLI
 
@@ -31,6 +30,8 @@ pixiu nb networks list
 pixiu discover
 pixiu import < profile.yaml
 pixiu section dns
+pixiu resolver 1.1.1.1
+pixiu rule example.org direct
 pixiu section rules --set < rules.yaml
 pixiu nodes
 pixiu save work
@@ -39,14 +40,17 @@ pixiu restore work
 pixiu start
 pixiu select Pixiu West
 pixiu connections
+pixiu inspect rules
+pixiu flush-dns
 pixiu stop
 ```
 
 The Wi-Fi guard requires an explicit `--yes` on a blocked network. As with the Go CLI, cron records a schedule for the user to install. Upgrade reports the version and release location. Uninstall removes only the native runtime directory, preserving the shared config. The GUI has no arbitrary shell command field.
 
-## Updating upstream
+## Maintaining the integrations
 
-1. Keep desktop NetBird and Mihomo as independent upstream executables. Update the release checksums in `cli/smoke.sh` when updating the compatibility baseline. The tests run stock binaries and require no VPN credentials.
-2. Bump the NSH crates together in `ui/Cargo.toml` and the matching upstream Android Java source revision in the workflow. Regenerate and review the workspace lockfile in CI.
-3. Mobile builds still depend on this repository's existing Pixiu-enabled NetBird VPN code and Mihomo bridge. A pristine NetBird checkout alone does not contain the TUN diversion or exit APIs. No files in those trees are edited by this workspace. The SDK scripts add the mobile control entry points to a scratch copy. Android composes the activity, manifest and JNI libraries through an opt-in Gradle init script. iOS stages a scratch Xcode project with a SwiftUI overlay and provider messages. Its composition script fails if the expected host hooks change.
-4. Run the native workflow on the candidate branch. Review desktop and emulator screenshots as well as test results. The legacy workflows still own the current published installers. Before promotion test device authentication, consent, split tunneling, MDM, reconnects, SSH, DNS leak behavior, Wi-Fi restrictions and updates with real signed mobile builds.
+1. Update the stock NetBird and Mihomo versions and SHA-256 digests in `package.py`. Only the executable members are copied. Refresh the corresponding license text, version expectation in `cli/smoke.sh`, and the mobile Mihomo module pin as needed.
+2. Update NSH crate versions together with the exact Android Java revision in the workflow. Review the generated dependency lock before enabling locked builds for a new dependency set.
+3. Mobile still depends on the existing Pixiu diversion and subscription APIs in this repository. Pristine upstream NetBird alone lacks this traffic path. Both SDK scripts add small control files to a disposable source copy. Android replaces the application source sets and reuses the service module. iOS stages a separate project with an explicit source list and a guarded provider-message insertion. The build fails if the dispatch anchor changes. Avoid editing vendored trees as part of an interface update.
+4. Review the native workflow's screenshots, package audit and test logs. To run the credentialed exit test, choose the same branch in Actions → android-ss after the signed packages are available. This test and netbird-peer share a concurrency group. The CI device credentials stay in the disposable runner and emulator.
+5. Test VPN entitlements, login, reconnect, managed settings and background operation on provisioned hardware before distributing a store build. The CI simulator launch only verifies the Swift and Rust host connection.

@@ -90,6 +90,31 @@ enum Action {
         set: bool,
     },
     Connections,
+    /// Close one flow by its ID in connections.
+    Close {
+        id: String,
+    },
+    /// Clear the active resolver cache.
+    FlushDns,
+    /// Change the upstream resolver, preserving other DNS policies.
+    Resolver {
+        address: String,
+    },
+    /// Add or replace an ordered domain, IP or CIDR exception.
+    Rule {
+        pattern: String,
+        #[arg(value_parser=["direct","proxy","reject"])]
+        target: String,
+    },
+    /// Inspect the running core's rules, groups or providers.
+    Inspect {
+        #[arg(value_parser=["rules","groups","rule-providers","proxy-providers","version"])]
+        section: String,
+    },
+    /// Remove a proxy without dangling references in groups or rules.
+    RemoveNode {
+        name: String,
+    },
     /// Enter the password through stdin, never argv.
     Add {
         #[arg(value_parser=["ss","s5","socks5","http"])]
@@ -233,6 +258,42 @@ fn main() -> Result<()> {
             }
         }
         Action::Connections => println!("{}", d.api("GET", "/connections", None)?),
+        Action::Close { id } => d.close_connection(&id)?,
+        Action::FlushDns => {
+            d.api("POST", "/cache/dns/flush", None)?;
+        }
+        Action::Resolver { address } => {
+            let mut p = d.profile()?;
+            p.resolver(&address)?;
+            d.apply(&p)?;
+        }
+        Action::Rule { pattern, target } => {
+            let mut p = d.profile()?;
+            p.exception(
+                &pattern,
+                match target.as_str() {
+                    "direct" => "DIRECT",
+                    "reject" => "REJECT",
+                    _ => "proxy",
+                },
+            )?;
+            d.apply(&p)?;
+        }
+        Action::RemoveNode { name } => {
+            let mut p = d.profile()?;
+            p.drop_node(&name)?;
+            d.apply(&p)?;
+        }
+        Action::Inspect { section } => {
+            let path = match section.as_str() {
+                "rules" => "/rules",
+                "groups" => "/proxies",
+                "rule-providers" => "/providers/rules",
+                "proxy-providers" => "/providers/proxies",
+                _ => "/version",
+            };
+            println!("{}", d.api("GET", path, None)?);
+        }
         Action::Add {
             kind,
             name,
@@ -264,6 +325,12 @@ fn arguments() {
         "nb up --management-url https://example.org",
         "update --all",
         "section dns --set",
+        "rule example.com direct",
+        "resolver 1.1.1.1",
+        "inspect groups",
+        "remove-node edge",
+        "close 0a0b",
+        "flush-dns",
     ] {
         assert!(
             Args::try_parse_from(std::iter::once("pixiu").chain(args.split_whitespace())).is_ok(),

@@ -3,10 +3,10 @@ use super::*;
 fn status_label(raw: &Value) -> &str {
     match raw.as_str().unwrap_or_default() {
         "Connected" | "connected" | "已连接" => "已连接",
-        "Connecting" | "connecting" | "连接中" => "正在连接",
-        "Disconnecting" | "断开中" => "正在断开",
+        "Connecting" | "Connecting..." | "connecting" | "连接中" => "正在连接",
+        "Disconnecting" | "Disconnecting..." | "断开中" => "正在断开",
         "NeedsLogin" | "LoginFailed" | "需要登录" => "需要登录",
-        "网络不可用" => "网络不可用",
+        "Offline" | "No network" | "网络不可用" => "网络不可用",
         "等待登录" => "等待登录",
         "Idle" | "idle" => "空闲",
         _ => "未连接",

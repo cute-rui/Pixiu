@@ -149,7 +149,13 @@ fn nodes(s: State) -> AnyElement {
                                                 } else {
                                                     view().into_element()
                                                 },
-                                                move || s.call("select", &name),
+                                                move || {
+                                                    if PHONE && !s.connected() {
+                                                        s.fail("请先在总览连接内网");
+                                                    } else {
+                                                        s.call("select", &name)
+                                                    }
+                                                },
                                             )))
                                             .child(glyph("settings", "编辑节点", move || {
                                                 s.open(AddNode(edit.clone()))
@@ -395,7 +401,11 @@ fn policy(s: State) -> AnyElement {
                         .child(row(
                             "route",
                             name,
-                            format!("{}   ·   {}", values[0], target),
+                            format!(
+                                "{}   ·   {}",
+                                values.first().copied().unwrap_or("规则"),
+                                target
+                            ),
                             icon("next", MUTED, 16.),
                             move || s.open(Confirm("rule", index.to_string())),
                         ))

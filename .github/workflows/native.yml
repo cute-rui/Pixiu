@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-${{ github.ref }}
-  cancel-in-progress: true
+  group: pixiu-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   compatibility:
     uses: ./.github/workflows/go.yml

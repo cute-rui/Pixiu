@@ -19,6 +19,15 @@ pixiu start
 pixiu status | grep -q running
 pixiu select Pixiu Local
 pixiu connections | grep -q downloadTotal
+pixiu inspect version | grep -q 1.19.32
+pixiu resolver 9.9.9.9
+pixiu section dns | grep -q '9.9.9.9'
+pixiu rule example.org reject
+pixiu section rules | grep -q 'DOMAIN-SUFFIX,example.org,REJECT'
+pixiu flush-dns
+pixiu remove-node East
+if pixiu nodes | grep -q East; then exit 1; fi
+pixiu restore baseline
 python3 cli/traffic.py
 echo 'direct' | pixiu section mode --set
 pixiu section mode | grep -q direct

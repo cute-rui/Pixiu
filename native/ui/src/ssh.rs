@@ -11,6 +11,7 @@ fn send(op: &'static str, arg: String) {
 }
 
 pub fn session(s: State, id: String) -> AnyElement {
+    let screen = Owner::current();
     let host = signal(id);
     let user = signal(String::new());
     let password = signal(String::new());
@@ -45,46 +46,48 @@ pub fn session(s: State, id: String) -> AnyElement {
         pending.set(true);
         s.message.set(String::new());
         notice.set("正在验证服务器身份…".into());
-        spawn(async move {
-            let result = port::execute("ssh-open", &args).await;
-            pending.set(false);
-            key.set(String::new());
-            match result {
-                Ok(v) if v["ready"] == true => {
-                    ready.set(true);
-                }
-                Ok(v) if v["key"].is_string() => {
-                    key.set(shown(&v["key"]));
-                    notice.set("首次连接此服务器。请向管理员核对主机指纹，确认后继续。".into());
-                    return;
-                }
-                Ok(v) if v["password"] == true => {
-                    notice.set("服务器要求密码，请重新输入。".into());
-                    return;
-                }
-                _ => {
-                    notice.set("连接失败，请检查内网、登录信息和主机密钥。".into());
-                    return;
-                }
-            }
-            while ready.get_untracked() {
-                timer(Duration::from_millis(100)).await;
-                let Ok(v) = port::execute("ssh-read", "").await else {
-                    break;
-                };
-                if let Some(api) = term.api::<TerminalApi>() {
-                    if let Ok(bytes) = STANDARD.decode(v["data"].as_str().unwrap_or("")) {
-                        if !bytes.is_empty() {
-                            api.write_bytes(&bytes);
-                        }
+        screen.run(|| {
+            spawn(async move {
+                let result = port::execute("ssh-open", &args).await;
+                pending.set(false);
+                key.set(String::new());
+                match result {
+                    Ok(v) if v["ready"] == true => {
+                        ready.set(true);
+                    }
+                    Ok(v) if v["key"].is_string() => {
+                        key.set(shown(&v["key"]));
+                        notice.set("首次连接此服务器。请向管理员核对主机指纹，确认后继续。".into());
+                        return;
+                    }
+                    Ok(v) if v["password"] == true => {
+                        notice.set("服务器要求密码，请重新输入。".into());
+                        return;
+                    }
+                    _ => {
+                        notice.set("连接失败，请检查内网、登录信息和主机密钥。".into());
+                        return;
                     }
                 }
-                if v["closed"] == true {
-                    break;
+                while ready.get_untracked() {
+                    timer(Duration::from_millis(100)).await;
+                    let Ok(v) = port::execute("ssh-read", "").await else {
+                        break;
+                    };
+                    if let Some(api) = term.api::<TerminalApi>() {
+                        if let Ok(bytes) = STANDARD.decode(v["data"].as_str().unwrap_or("")) {
+                            if !bytes.is_empty() {
+                                api.write_bytes(&bytes);
+                            }
+                        }
+                    }
+                    if v["closed"] == true {
+                        break;
+                    }
                 }
-            }
-            ready.set(false);
-            notice.set("终端连接已结束。".into());
+                ready.set(false);
+                notice.set("终端连接已结束。".into());
+            })
         });
     };
     view()

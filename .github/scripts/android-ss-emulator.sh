@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Runs SjcExitTest with Gradle connectedDebugAndroidTest, the same entry
-# other Android projects use on android-emulator-runner. The emulator is
-# already booted. Assets are not printed.
+# Install the signed release with CI's stable peer on the disposable emulator.
 set -euo pipefail
-
-root=$(cd "$(dirname "$0")/../.." && pwd)
-cd "$root/android-client"
-chmod +x ./gradlew
 adb wait-for-device
 adb root >/dev/null || true
 adb wait-for-device
@@ -79,19 +73,4 @@ else
   echo "management tcp failed"
 fi
 
-set +e
-./gradlew :app:connectedDebugAndroidTest --no-daemon \
-  -Pandroid.testInstrumentationRunnerArguments.class=io.netbird.client.e2e.SjcExitTest
-code=$?
-set -e
-
-adb logcat -d -s SjcExit:I NBVpnHarness:I EngineRunner:D EngineRunner:W EngineRunner:E \
-  | sed -E 's#https?://[^ ]+#<url>#g' \
-  | tee "${RUNNER_TEMP}/sjc-exit-logcat.txt"
-if [ "$code" -ne 0 ]; then
-  exit "$code"
-fi
-grep -q 'probe-before=absent' "${RUNNER_TEMP}/sjc-exit-logcat.txt"
-grep -q 'vpn=pixiu-ci' "${RUNNER_TEMP}/sjc-exit-logcat.txt"
-grep -q 'node=sjc' "${RUNNER_TEMP}/sjc-exit-logcat.txt"
-grep -q 'probe-after=present token=' "${RUNNER_TEMP}/sjc-exit-logcat.txt"
+python3 native/android/exit_test.py
