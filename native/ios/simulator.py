@@ -10,7 +10,16 @@ def simctl(*args, timeout=40):
     return subprocess.run(["xcrun", "simctl", *args], timeout=timeout, check=True,
                           capture_output=True, text=True).stdout
 
-devices = json.loads(simctl("list", "devices", "available", "--json"))["devices"]
+def read_simulator(*args):
+    # On a cold runner simctl can stall even after bootstatus returns.
+    # Only retry reads. In particular, never relaunch a failed app.
+    try:
+        return simctl(*args, timeout=60)
+    except subprocess.TimeoutExpired:
+        print("Retrying simulator query", args[0], flush=True)
+        return simctl(*args, timeout=90)
+
+devices = json.loads(read_simulator("list", "devices", "available", "--json"))["devices"]
 phones = [d for version in sorted(devices, reverse=True) if ".iOS-" in version
           for d in devices[version] if "iPhone" in d["name"]]
 for phone in phones[:2]:
@@ -32,8 +41,8 @@ else:
 app,bundle=sys.argv[1:]
 try:
     print("Installing the application",flush=True)
-    simctl("install",udid,app,timeout=100)
-    container=Path(simctl("get_app_container",udid,bundle,"data").strip())
+    simctl("install",udid,app,timeout=150)
+    container=Path(read_simulator("get_app_container",udid,bundle,"data").strip())
     ready=container/"tmp/pixiu-dashboard"
     ready.unlink(missing_ok=True)
     print("Launching Pixiu and waiting for Rust to query the Swift host",flush=True)
@@ -44,19 +53,9 @@ try:
         if ready.exists() and ready.read_text()==str(pid):
             time.sleep(4)
             os.kill(pid,0)
-            # A cold simulator can stall the first simctl io request even
-            # after the host is ready. Retry only that request on the same PID.
             screenshot = Path("native-ios.png")
-            for attempt in range(2):
-                screenshot.unlink(missing_ok=True)
-                try:
-                    simctl("io", udid, "screenshot", str(screenshot), timeout=60)
-                    break
-                except subprocess.TimeoutExpired:
-                    os.kill(pid, 0)
-                    if attempt:
-                        raise
-                    print("Retrying simulator capture", flush=True)
+            screenshot.unlink(missing_ok=True)
+            read_simulator("io", udid, "screenshot", str(screenshot))
             os.kill(pid, 0)
             if not screenshot.is_file() or not screenshot.stat().st_size:
                 raise RuntimeError("Simulator produced no dashboard screenshot")
