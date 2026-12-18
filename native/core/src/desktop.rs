@@ -303,23 +303,47 @@ impl Desktop {
         }
         Ok(serde_json::from_str(&self.netbird(&["status", "--json"])?)?)
     }
-    /// Use the management host reported by the daemon. Only show a candidate;
-    /// the user chooses whether to replace their profile.
+    pub fn nb_config(&self) -> Json {
+        self.netbird(&["debug", "config"])
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+    pub fn management_address(&self, config: &Json) -> Result<String> {
+        if let Some(url) = config["managementUrl"].as_str().filter(|s| !s.is_empty()) {
+            return Ok(url.to_owned());
+        }
+        // Older NetBird versions only report the URL in status.
+        let status = self.nb_status().unwrap_or_default();
+        status["management"]["url"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .context("无法读取管理服务器，请检查 NetBird 服务")
+    }
     pub fn discover(&self) -> Result<String> {
-        let status = self.nb_status()?;
-        let management = Url::parse(
-            status["management"]["url"]
-                .as_str()
-                .context("无法读取管理服务器")?,
-        )?;
+        self.discover_urls()?
+            .into_iter()
+            .next()
+            .context("没有可用的 SRV 记录")
+    }
+    pub fn discover_urls(&self) -> Result<Vec<String>> {
+        let management = Url::parse(&self.management_address(&self.nb_config())?)?;
         let host = management
             .domain()
             .context("管理服务器需要域名")?
             .trim_end_matches('.')
             .to_string();
-        std::thread::spawn(move || -> Result<String> {
+        std::thread::spawn(move || -> Result<Vec<String>> {
             let resolver = hickory_resolver::Resolver::from_system_conf()?;
-            let records = resolver.srv_lookup(format!("_pixiu._tcp.{host}."))?;
+            let records = resolver
+                .srv_lookup(format!("_pixiu._tcp.{host}."))
+                .map_err(|e| match e.kind() {
+                    hickory_resolver::error::ResolveErrorKind::NoRecordsFound { .. } => {
+                        anyhow!("当前管理域名没有发布订阅")
+                    }
+                    _ => anyhow!("订阅查询失败，请检查 DNS 或网络后重试"),
+                })?;
             let mut list = records.iter().collect::<Vec<_>>();
             list.sort_by_key(|r| {
                 (
@@ -329,9 +353,22 @@ impl Desktop {
                     r.port(),
                 )
             });
+            let mut urls = Vec::new();
             for record in list {
                 let domain = record.target().to_utf8();
-                if record.port() == 0 || domain == "." {
+                let target = domain.trim_end_matches('.');
+                if record.port() == 0
+                    || target.is_empty()
+                    || target.parse::<IpAddr>().is_ok()
+                    || !target.split('.').all(|label| {
+                        !label.is_empty()
+                            && !label.starts_with('-')
+                            && !label.ends_with('-')
+                            && label
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    })
+                {
                     continue;
                 }
                 let Ok(addresses) = resolver.lookup_ip(domain.as_str()) else {
@@ -339,8 +376,7 @@ impl Desktop {
                 };
                 if addresses.iter().next().is_none()
                     || addresses.iter().any(|ip| {
-                        overlay(ip)
-                            || ip.is_loopback()
+                        ip.is_loopback()
                             || ip.is_unspecified()
                             || ip.is_multicast()
                             || match ip {
@@ -352,12 +388,18 @@ impl Desktop {
                     continue;
                 }
                 let mut url = Url::parse("https://example.invalid/pixiu.yaml")?;
-                url.set_host(Some(domain.trim_end_matches('.')))?;
+                if url.set_host(Some(target)).is_err() || url.domain().is_none() {
+                    continue;
+                }
                 url.set_port(Some(record.port()))
                     .map_err(|_| anyhow!("SRV 端口无效"))?;
-                return Ok(url.to_string());
+                let candidate = url.to_string();
+                if !urls.contains(&candidate) {
+                    urls.push(candidate);
+                }
             }
-            bail!("没有可用的 SRV 记录")
+            ensure!(!urls.is_empty(), "没有可用的 SRV 记录");
+            Ok(urls)
         })
         .join()
         .map_err(|_| anyhow!("SRV 查询失败"))?
@@ -576,7 +618,7 @@ impl Desktop {
         }
         Ok(())
     }
-    pub fn api(&self, method: &str, path: &str, body: Option<Json>) -> Result<Json> {
+    fn controller(&self, method: &str, path: &str, body: Option<Json>) -> Result<ureq::Response> {
         let addr: SocketAddr = self.settings.external_controller.parse()?;
         ensure!(addr.ip().is_loopback(), "只支持本地控制器");
         let request = http()
@@ -588,7 +630,18 @@ impl Desktop {
         }
         .map_err(|_| anyhow!("Mihomo 控制请求失败，请检查运行状态及日志"))?;
         ensure!((200..300).contains(&res.status()), "控制器拒绝请求");
-        let raw = res.into_string()?;
+        Ok(res)
+    }
+    // /connections always includes metadata. Count entries without building a
+    // JSON object for each connection until the user opens the list.
+    pub fn traffic(&self) -> Result<Json> {
+        let raw = self
+            .controller("GET", "/connections", None)?
+            .into_string()?;
+        traffic_totals(&raw)
+    }
+    pub fn api(&self, method: &str, path: &str, body: Option<Json>) -> Result<Json> {
+        let raw = self.controller(method, path, body)?.into_string()?;
         Ok(if raw.trim().is_empty() {
             Json::Null
         } else {
@@ -663,4 +716,34 @@ fn snapshots_are_named_and_never_overwrite() {
     d.snapshot("公司-1").unwrap();
     assert!(d.snapshot("公司-1").is_err());
     assert_eq!(d.snapshots().unwrap(), ["公司-1"]);
+}
+
+fn traffic_totals(raw: &str) -> Result<Json> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Snapshot {
+        upload_total: u64,
+        download_total: u64,
+        connections: Option<Vec<serde::de::IgnoredAny>>,
+    }
+    let snap: Snapshot = serde_json::from_str(raw)?;
+    Ok(
+        json!({"uploadTotal":snap.upload_total,"downloadTotal":snap.download_total,
+        "count":snap.connections.as_ref().map_or(0,Vec::len)}),
+    )
+}
+
+#[test]
+fn dashboard_keeps_only_counters() {
+    for (connections, count) in [
+        (Json::Null, 0),
+        (json!([]), 0),
+        (json!([{"id":"a"},{"metadata":{"host":"b"}}]), 2),
+    ] {
+        let raw = json!({"uploadTotal":5,"downloadTotal":8,"connections":connections});
+        assert_eq!(
+            traffic_totals(&raw.to_string()).unwrap(),
+            json!({"uploadTotal":5,"downloadTotal":8,"count":count})
+        );
+    }
 }

@@ -464,7 +464,8 @@ func exchangeUDP(ctx context.Context, server string, packet []byte, protect Prot
 		return nil, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
 	if _, err := conn.Write(packet); err != nil {
 		return nil, err
 	}
@@ -488,7 +489,8 @@ func exchangeTCP(ctx context.Context, server string, packet []byte, protect Prot
 		return nil, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
 	var length [2]byte
 	binary.BigEndian.PutUint16(length[:], uint16(len(packet)))
 	if _, err := conn.Write(length[:]); err != nil {

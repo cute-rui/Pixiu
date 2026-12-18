@@ -11,11 +11,38 @@ import (
 const logCap = 2000
 
 var (
-	logMu    sync.Mutex
-	logLines []string
-	seenMu   sync.Mutex
-	seen     = map[string]struct{}{}
+	recent logRing
+	seenMu sync.Mutex
+	seen   = map[string]struct{}{}
 )
+
+// Overwrite just the oldest entry when full. Snapshot the string headers
+// under the lock and leave joining potentially long lines to the reader.
+type logRing struct {
+	mu         sync.Mutex
+	lines      [logCap]string
+	next, size int
+}
+
+func (r *logRing) add(line string) {
+	r.mu.Lock()
+	r.lines[r.next] = line
+	r.next = (r.next + 1) % logCap
+	if r.size < logCap {
+		r.size++
+	}
+	r.mu.Unlock()
+}
+
+func (r *logRing) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := (r.next + logCap - r.size) % logCap
+	out := make([]string, r.size)
+	n := copy(out, r.lines[first:])
+	copy(out[n:], r.lines[:r.next])
+	return out
+}
 
 // noteOnce records one info line per key. The exit path repeats the same
 // dial and the same destination; the ring would otherwise keep only ruleset
@@ -45,19 +72,12 @@ func init() {
 			}
 			at := time.Now().Format("15:04:05.000Z07:00")
 			line := at + " " + event.LogLevel.String() + " " + strings.TrimSpace(event.Payload)
-			logMu.Lock()
-			logLines = append(logLines, line)
-			if len(logLines) > logCap {
-				logLines = append([]string(nil), logLines[len(logLines)-logCap:]...)
-			}
-			logMu.Unlock()
+			recent.add(line)
 		}
 	}()
 }
 
 // Logs is the recent Mihomo core log, one line per event, oldest first.
 func Logs() string {
-	logMu.Lock()
-	defer logMu.Unlock()
-	return strings.Join(logLines, "\n")
+	return strings.Join(recent.snapshot(), "\n")
 }

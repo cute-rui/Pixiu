@@ -8,17 +8,49 @@ pub fn page(s: State, page: Page) -> AnyElement {
             .gap_4()
             .child(
                 card()
+                    .child(row(
+                        "dns",
+                        "发现订阅",
+                        "查询当前账户管理域名的 SRV 记录",
+                        icon("refresh", TEAL, 18.),
+                        move || s.call("discover", ""),
+                    ))
+                    .child(dynamic(move || {
+                        s.data.with(|v| {
+                            let urls = v["discovery"].as_array()?;
+                            Some(
+                                view()
+                                    .child(line())
+                                    .child(
+                                        view().px_4().pt_3().child(note("点选地址，核对后再导入")),
+                                    )
+                                    .children(urls.iter().filter_map(Value::as_str).map(|url| {
+                                        let address = url.to_owned();
+                                        let selected = s.url.with(|value| value == url);
+                                        row(
+                                            "link",
+                                            url,
+                                            "",
+                                            if selected {
+                                                icon("ok", TEAL, 18.)
+                                            } else {
+                                                icon("next", MUTED, 16.)
+                                            },
+                                            move || s.url.set(address.clone()),
+                                        )
+                                    })),
+                            )
+                        })
+                    })),
+            )
+            .child(
+                card()
                     .p_5()
                     .gap_4()
                     .child(form(s.url, "订阅地址", "https://", true))
                     .child(note("导入会替换当前节点和分流规则。请只使用可信的订阅。"))
                     .child(action("导入并应用", true, move || {
                         s.submit("subscribe", &s.url.get_untracked())
-                    }))
-                    .child((!PHONE).then(|| {
-                        action("从管理服务器发现", false, move || {
-                            s.call("discover", "")
-                        })
                     })),
             )
             .child(card().child(link(s, Editor("yaml"), "粘贴配置", "使用已有的 YAML 配置")))
@@ -180,7 +212,7 @@ fn mihomo_nodes(s: State) -> AnyElement {
         .style_when(compact, |v| v.gap_2())
         .child(
             card()
-                .child(link(s, Import, "导入订阅", "从地址或 YAML 载入"))
+                .child(link(s, Import, "导入订阅", "自动发现、输入地址或粘贴 YAML"))
                 .child((!PHONE).then(|| {
                     view()
                         .child(line())
@@ -188,10 +220,12 @@ fn mihomo_nodes(s: State) -> AnyElement {
                 })),
         )
         .child(dynamic(move || {
-            let list = Profile::parse(&s.profile.get())
-                .map(|p| p.nodes())
-                .unwrap_or(json!([]));
-            let entries = list.as_array().cloned().unwrap_or_default();
+            let entries = s
+                .profile
+                .with(|raw| match Profile::parse(raw).map(|p| p.nodes()) {
+                    Ok(Value::Array(items)) => items,
+                    _ => Vec::new(),
+                });
             let selected = if s.netbird_exit().is_some() {
                 String::new()
             } else {
@@ -199,11 +233,7 @@ fn mihomo_nodes(s: State) -> AnyElement {
             };
             if entries.is_empty() {
                 return card()
-                    .child(empty(
-                        "nodes",
-                        "还没有节点",
-                        "支持 SS、SOCKS5 和 HTTP。",
-                    ))
+                    .child(empty("nodes", "还没有节点", "支持 SS、SOCKS5 和 HTTP。"))
                     .child(
                         view()
                             .px_4()
@@ -223,7 +253,9 @@ fn mihomo_nodes(s: State) -> AnyElement {
                     card().children(
                         entries
                             .iter()
-                            .filter(|n| n.to_string().to_lowercase().contains(&query))
+                            .filter(|n| {
+                                query.is_empty() || n.to_string().to_lowercase().contains(&query)
+                            })
                             .map(|n| {
                                 let name = shown(&n["name"]);
                                 let active = name == selected;
@@ -691,6 +723,29 @@ mod tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+
+    #[component]
+    fn SubscriptionPicker() -> impl IntoElement {
+        app_window().id("main").content(|| {
+            let s = State::new();
+            provide_context(s);
+            s.url.set("manual".into());
+            s.data.set(json!({"discovery":["https://one.example/pixiu.yaml","https://two.example:8443/pixiu.yaml"]}));
+            view().child(page(s,Import)).child(text(move || format!("chosen {}", s.url.get())))
+        })
+    }
+
+    #[test]
+    fn discovery_waits_for_an_explicit_selection() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<SubscriptionPicker>())).unwrap();
+        app.wait_for("发现订阅").unwrap();
+        app.wait_for("chosen manual").unwrap();
+        app.press("role:button[https://two.example:8443/pixiu.yaml]")
+            .unwrap();
+        app.wait_for("text:chosen https://two.example:8443/pixiu.yaml")
+            .unwrap();
+        app.wait_for("导入并应用").unwrap();
+    }
 
     #[component]
     fn ExitPicker() -> impl IntoElement {

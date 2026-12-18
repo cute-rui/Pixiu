@@ -2,8 +2,11 @@
 package android
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/log"
@@ -12,6 +15,21 @@ import (
 	bridge "github.com/pixiu/mihomo-bridge"
 	"gopkg.in/yaml.v3"
 )
+
+// Android excludes resolver sockets from its VPN. iOS uses its system resolvers.
+type DiscoveryProtector interface{ Protect(fd int) bool }
+
+// PixiuDiscover is read-only, including when no tunnel or engine is running.
+func PixiuDiscover(managementURL, servers string, protector DiscoveryProtector) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var protect bridge.ProtectFunc
+	if protector != nil {
+		protect = protector.Protect
+	}
+	result, _ := bridge.DiscoverJSON(ctx, managementURL, strings.Fields(servers), protect)
+	return result
+}
 
 type exitSettings struct {
 	Mode, Level, Node string
@@ -92,6 +110,17 @@ func PixiuControl(op, arg string) (string, error) {
 			return "", err
 		}
 		buf, err := json.Marshal(map[string]string{"profile": profile, "settings": settings})
+		return string(buf), err
+	case "traffic":
+		manager := statistic.DefaultManager
+		var totals struct {
+			Up    int64 `json:"uploadTotal"`
+			Down  int64 `json:"downloadTotal"`
+			Count int   `json:"count"`
+		}
+		totals.Up, totals.Down = manager.Total()
+		manager.Range(func(statistic.Tracker) bool { totals.Count++; return true })
+		buf, err := json.Marshal(totals)
 		return string(buf), err
 	case "connections":
 		buf, err := json.Marshal(statistic.DefaultManager.Snapshot())

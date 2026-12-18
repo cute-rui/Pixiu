@@ -101,7 +101,9 @@ pub fn panel() -> AnyElement {
     // This task belongs to the dashboard. Navigating away drops the sampler
     // and its baseline, so returning never averages across an old session.
     let display = signal((None::<Usage>, true));
-    spawn(sample(display));
+    while_visible(move || {
+        spawn(sample(display));
+    });
     card()
         .p_4()
         .style_when(compact, |v| v.p_3())

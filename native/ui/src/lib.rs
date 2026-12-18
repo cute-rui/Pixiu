@@ -61,6 +61,16 @@ const LINE: u32 = 0xdde7e4;
 const RED: u32 = 0xb43a37;
 const PHONE: bool = cfg!(any(target_os = "ios", target_os = "android"));
 const ANDROID: bool = cfg!(target_os = "android");
+// NSH disposes the effect's tasks and timers when visibility changes.
+// Inactive windows remain visible and should still receive updates.
+fn while_visible(f: impl Fn() + 'static) {
+    let visible = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
+    effect(move || {
+        if visible.get() {
+            f();
+        }
+    });
+}
 fn compact() -> bool {
     !wide() && window().height < px(715.)
 }
@@ -274,6 +284,7 @@ fn header(s: State) -> AnyElement {
                     "stop" => "正在停止",
                     "apply" | "apps-toggle" | "apps-mode" => "正在应用",
                     "subscribe" => "正在导入",
+                    "discover" => "正在发现",
                     "select" | "select-exit" | "deselect-exit" | "switch-profile" | "apps-use" => {
                         "正在切换"
                     }

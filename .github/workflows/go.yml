@@ -28,6 +28,11 @@ jobs:
       - name: Mobile exit and DNS policy with pinned Mihomo
         working-directory: bridge
         run: go test -count=1 ../native/mobile/control.go ../native/mobile/control_test.go
+      - name: Compare log writes and 200-connection dashboard snapshots
+        working-directory: bridge
+        run: |
+          go test -run '^$' -bench '^BenchmarkLogBuffer$' -benchmem -benchtime=500ms .
+          go test -run '^$' -bench '^BenchmarkTraffic$' -benchmem -benchtime=500ms ../native/mobile/control.go ../native/mobile/control_test.go
       - name: tun divert
         working-directory: netbird
         env:

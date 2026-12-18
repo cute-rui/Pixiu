@@ -130,6 +130,19 @@ def check_existing_accounts():
     find("https://home.example.org:8443")
     for name in ("netbird.cfg", profile):
         assert json.loads(adb("exec-out", "cat", files + "/" + name)) == docs[name]
+    find("出口", True)
+    find("导入订阅", True)
+    find("发现订阅", True)
+    # The test account uses a reserved domain with no subscription. An
+    # isolated runner may also return a transient DNS failure.
+    for _ in range(10):
+        time.sleep(1)
+        labels = [node.get(k, "") for node in screen().iter("node") for k in ("text", "content-desc")]
+        if any("当前管理域名没有发布订阅" in s or "订阅查询失败" in s for s in labels):
+            break
+    else:
+        raise RuntimeError("Missing SRV lookup result for the test account")
+    find("导入并应用")
     print("Existing NetBird accounts retained their addresses and settings across a profile switch")
 
 
@@ -145,7 +158,10 @@ if __name__ == "__main__":
     find("连接内网")
     Path("native-android-exits.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("Mihomo", True)
-    find("导入订阅")
+    find("导入订阅", True)
+    find("发现订阅")
+    find("导入并应用")
+    Path("native-android-discovery.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("分流", True)
     find("DNS 解析")
     find("直连", True)

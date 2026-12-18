@@ -2,7 +2,9 @@ package android
 
 import (
 	"encoding/json"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -91,5 +93,70 @@ func TestProfileIPv6Disabled(t *testing.T) {
 	raw, _ := runtimeFor(t, "ipv6: false\nproxies: [{name: edge, type: socks5, server: 192.0.2.7, port: 1080}]", "edge")
 	if !strings.Contains(raw, "MATCH,Pixiu") || !strings.Contains(raw, "REJECT,no-resolve") {
 		t.Fatal("bare feed lost its selector or IPv6 guard")
+	}
+}
+
+func TestDiscoverWithoutTunnel(t *testing.T) {
+	for _, tc := range []struct{ management, kind, host string }{
+		{"https://192.0.2.1:443", "missing", ""},
+		{"https://Mesh.Example.org:9443/nb", "transient", "mesh.example.org"},
+	} {
+		var out bridge.ProfileResult
+		if err := json.Unmarshal([]byte(PixiuDiscover(tc.management, "", nil)), &out); err != nil || out.Kind != tc.kind || out.Host != tc.host || len(out.URLs) != 0 {
+			t.Fatalf("unexpected lookup: %+v (%v)", out, err)
+		}
+	}
+}
+
+type testTracker struct {
+	statistic.Tracker
+	id   string
+	info statistic.TrackerInfo
+}
+
+func (t *testTracker) ID() string                   { return t.id }
+func (t *testTracker) Info() *statistic.TrackerInfo { return &t.info }
+
+func seedConnections(t testing.TB) {
+	m := statistic.DefaultManager
+	for i := 0; i < 200; i++ {
+		c := &testTracker{id: "test-" + strconv.Itoa(i), info: statistic.TrackerInfo{
+			Metadata: &C.Metadata{Host: "example.org", DstPort: 443}, Rule: "Match", Chain: C.Chain{"Proxy"},
+		}}
+		m.Join(c)
+		t.Cleanup(func() { m.Leave(c) })
+	}
+}
+
+func TestTrafficWithoutDetails(t *testing.T) {
+	seedConnections(t)
+	read := func(op string) map[string]any {
+		raw, err := PixiuControl(op, "")
+		var data map[string]any
+		if err != nil || json.Unmarshal([]byte(raw), &data) != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		return data
+	}
+	all, summary := read("connections"), read("traffic")
+	if len(summary) != 3 || summary["count"] != float64(len(all["connections"].([]any))) || summary["uploadTotal"] != all["uploadTotal"] || summary["downloadTotal"] != all["downloadTotal"] {
+		t.Fatalf("mismatched counters: %v", summary)
+	}
+}
+
+func BenchmarkTraffic(b *testing.B) {
+	seedConnections(b)
+	for _, op := range []string{"connections", "traffic"} {
+		b.Run(op, func(b *testing.B) {
+			var raw string
+			for b.Loop() {
+				var err error
+				raw, err = PixiuControl(op, "")
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(raw)), "bytes/response")
+		})
 	}
 }

@@ -3,6 +3,7 @@ package io.netbird.client;
 import android.content.Context;
 import io.netbird.client.tool.*;
 import io.netbird.gomobile.android.ErrListener;
+import io.netbird.gomobile.android.Android;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.concurrent.CompletableFuture;
@@ -10,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 
 /** SDK operations shared with the Android VPN service. Never send secrets back to the view. */
 final class Account {
-    static JSONObject request(Context context,VPNService.MyLocalBinder service,String op,String arg) throws Exception {
+    static JSONObject request(Context context,PixiuVpn.Session service,String op,String arg) throws Exception {
         var policy=MDMBridge.restrictions(context);
         var profiles=new ProfileManagerWrapper(context);
         var prefs=new Preferences(context);
@@ -52,6 +53,12 @@ final class Account {
         }
         String path=profiles.getActiveConfigPath();
         var cfg=MDMBridge.openPreferences(context,path);
+        if (op.equals("discover")) {
+            if (policy.features.disableNetworks) throw new SecurityException();
+            String servers=String.join("\n",PhysicalDns.servers(context));
+            return new JSONObject(Android.pixiuDiscover(cfg.getManagementURL(),servers,
+                service!=null && service.isRunning() ? service::protectDns : null));
+        }
         if (op.equals("server-info")) {
             return result.put("management",new JSONObject()
                 .put("account",profiles.getActiveProfile().getName())

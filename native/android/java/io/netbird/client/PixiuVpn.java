@@ -41,6 +41,7 @@ public final class PixiuVpn extends VPNService {
         volatile String active = "", notice = "";
         private final AtomicLong generation = new AtomicLong();
 
+        boolean protectDns(long fd) { return PixiuVpn.this.protect((int)fd); }
         public void onAddressChanged(String name, String address) { fqdn=name; ip=address; }
         public void onPeersListChanged(long count) {}
         public void onStarted() { offline("连接中"); }

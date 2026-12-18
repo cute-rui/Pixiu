@@ -122,6 +122,10 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             let mut status = d
                 .nb_status()
                 .unwrap_or_else(|e| json!({"daemonStatus":"不可用","notice":e.to_string()}));
+            if op == "status" && arg == "devices" {
+                v["status"] = status;
+                return Ok(v);
+            }
             v["routes"] = if connected(&status) {
                 list().unwrap_or_default()
             } else {
@@ -144,11 +148,13 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 }
             }
             v["selected"] = selected.into();
-            v["traffic"] = if status["engine"] != "stopped" {
-                d.api("GET", "/connections", None).unwrap_or_default()
-            } else {
-                Value::Null
-            };
+            if arg != "nodes" {
+                v["traffic"] = if status["engine"] != "stopped" {
+                    d.traffic().unwrap_or_default()
+                } else {
+                    Value::Null
+                };
+            }
             v["status"] = status;
             return Ok(v);
         }
@@ -156,7 +162,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             d.save_wifi(arg)?;
             return Ok(json!({"wifi":arg,"message":"网络限制已保存"}));
         }
-        "discover" => return Ok(json!({"url":d.discover()?,"message":"已发现地址，确认后导入"})),
+        "discover" => return Ok(json!({"discovery":d.discover_urls()?})),
         "save-profile" | "list-profiles" => {
             if op == "save-profile" {
                 d.snapshot(arg)?;
@@ -243,11 +249,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
         "details" => nb(&["status", "--detail"])?,
         "extend" => nb(&["login", "--extend"])?,
         "server-info" | "preferences" => {
-            let raw = nb(&["debug", "config"]).ok();
-            let config = raw
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or(Value::Null);
+            let config = d.nb_config();
             let mut result = desktop_preferences(&config);
             if op == "preferences" {
                 if result["preferences"]
@@ -256,17 +258,8 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
                 {
                     bail!("无法读取连接偏好，请检查 NetBird 服务和版本");
                 }
-            } else if result["management"]["address"]
-                .as_str()
-                .is_none_or(str::is_empty)
-            {
-                // Earlier NetBird CLIs only report the address in status.
-                let status = d.nb_status().unwrap_or_default();
-                let url = status["management"]["url"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .context("无法读取管理服务器，请检查 NetBird 服务")?;
-                result["management"]["address"] = url.into();
+            } else {
+                result["management"]["address"] = d.management_address(&config)?.into();
             }
             return Ok(result);
         }
@@ -311,7 +304,9 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             } else {
                 d.api("GET", "/connections", None)?
             };
-            return Ok(json!({"traffic":c}));
+            let mut result = json!({});
+            result["traffic"] = c;
+            return Ok(result);
         }
         "flush" => {
             d.api("POST", "/cache/dns/flush", None)?;
@@ -362,6 +357,33 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
         _ => bail!("未知操作"),
     };
     Ok(json!({"output":text,"message":"已完成"}))
+}
+
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+fn discovery(v: Value) -> Result<Value, String> {
+    match v["kind"].as_str() {
+        Some("url") => {
+            let mut urls = Vec::new();
+            for url in v["urls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if url.starts_with("https://") && !urls.contains(&url) {
+                    urls.push(url);
+                }
+            }
+            if !urls.is_empty() {
+                return Ok(json!({"discovery":urls}));
+            }
+            Err("订阅地址无效".into())
+        }
+        Some("missing") if v["host"] == "" => Err("管理服务器需要使用域名才能发现订阅".into()),
+        Some("missing") => Err("当前管理域名没有发布订阅".into()),
+        Some("rejected") => Err("发现的订阅地址不可用，请联系管理员".into()),
+        _ => Err("订阅查询失败，请检查管理地址、DNS 或网络后重试".into()),
+    }
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -472,7 +494,9 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
         let c: Value =
             serde_json::from_str(raw.as_str().unwrap_or("")).map_err(|e| e.to_string())?;
-        return Ok(json!({"traffic":c}));
+        let mut result = json!({});
+        result["traffic"] = c;
+        return Ok(result);
     }
     let request = json!({"op":op,"arg":arg});
     #[cfg(target_os = "android")]
@@ -484,8 +508,14 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     let mut result = host_call("pixiu", request)
         .await
         .map_err(|e| e.to_string())?;
+    if op == "discover" {
+        return discovery(result);
+    }
     if op == "load" && result["profile"].as_str().unwrap_or("").is_empty() {
         result["profile"] = pixiu_core::DEFAULT.into();
+    }
+    if op == "status" && arg == "devices" {
+        return Ok(result);
     }
     if matches!(op, "status" | "load") && connected(&result["status"]) {
         result["routes"] = host_call("pixiu", json!({"op":"routes","arg":""}))
@@ -493,8 +523,11 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
             .ok()
             .and_then(|mut v| v.get_mut("routes").map(Value::take))
             .unwrap_or_default();
-        if let Ok(v) = host_call("pixiu", json!({"op":"connections","arg":""})).await {
-            result["traffic"] = serde_json::from_str(v.as_str().unwrap_or("")).unwrap_or_default();
+        if arg != "nodes" {
+            if let Ok(v) = host_call("pixiu", json!({"op":"traffic","arg":""})).await {
+                result["traffic"] =
+                    serde_json::from_str(v.as_str().unwrap_or("")).unwrap_or_default();
+            }
         }
     } else if matches!(op, "status" | "load") {
         result["traffic"] = Value::Null;
@@ -612,4 +645,17 @@ fn exit_handoff_leaves_private_routes_alone() {
     assert!(validate_route(&routes, "private", true).is_err());
     assert!(validate_route(&routes, "primary", false).is_err());
     assert!(validate_route(&routes, "gone", true).is_err());
+}
+
+#[test]
+fn discovery_returns_only_preview_candidates() {
+    let urls = [
+        "https://a.example/pixiu.yaml",
+        "https://b.example:8443/pixiu.yaml",
+    ];
+    let response = json!({"kind":"url","url":urls[0],"urls":[urls[0],urls[0],urls[1]]});
+    assert_eq!(discovery(response).unwrap(), json!({"discovery":urls}));
+    for kind in ["missing", "rejected", "transient", "url"] {
+        assert!(discovery(json!({"kind":kind,"urls":["http://invalid"]})).is_err());
+    }
 }

@@ -437,68 +437,71 @@ fn activity(s: State) -> AnyElement {
     view()
         .gap_4()
         .child(dynamic(move || {
-            let v = s.traffic.get();
-            card()
-                .p_4()
-                .gap_1()
-                .child(info("已下载", bytes(&v["downloadTotal"])))
-                .child(info("已上传", bytes(&v["uploadTotal"])))
-                .child(info(
-                    "活跃连接",
-                    v["connections"].as_array().map_or(0, Vec::len).to_string(),
-                ))
+            s.traffic.with(|v| {
+                card()
+                    .p_4()
+                    .gap_1()
+                    .child(info("已下载", bytes(&v["downloadTotal"])))
+                    .child(info("已上传", bytes(&v["uploadTotal"])))
+                    .child(info(
+                        "活跃连接",
+                        v["connections"].as_array().map_or(0, Vec::len).to_string(),
+                    ))
+            })
         }))
         .child(dynamic(move || {
-            let v = s.traffic.get();
-            v["connections"]
-                .as_array()
-                .is_some_and(|x| x.len() > 5)
-                .then(|| field(s.query, "按域名或进程筛选", false))
+            s.traffic.with(|v| {
+                v["connections"]
+                    .as_array()
+                    .is_some_and(|x| x.len() > 5)
+                    .then(|| field(s.query, "按域名或进程筛选", false))
+            })
         }))
         .child(dynamic(move || {
             let q = s.query.get().to_lowercase();
-            let v = s.traffic.get();
-            let items = v["connections"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|c| c.to_string().to_lowercase().contains(&q))
-                .take(150)
-                .map(|c| {
-                    let m = &c["metadata"];
-                    let host = m["host"]
-                        .as_str()
-                        .filter(|x| !x.is_empty())
-                        .or_else(|| m["destinationIP"].as_str())
-                        .unwrap_or("—");
-                    let id = shown(&c["id"]);
-                    let detail = format!(
-                        "{}  ·  {}  ·  ↓ {}   ↑ {}",
-                        shown(&c["rule"]),
-                        shown(&c["chains"][0]),
-                        bytes(&c["download"]),
-                        bytes(&c["upload"])
-                    );
-                    view()
-                        .child(row(
-                            "link",
-                            format!("{host}:{}", shown(&m["destinationPort"])),
-                            detail,
-                            icon("x", MUTED, 17.),
-                            move || s.open(Confirm("close", id.clone())),
-                        ))
-                        .child(line())
-                })
-                .collect::<Vec<_>>();
-            card()
-                .child(items.is_empty().then(|| {
-                    empty(
-                        "activity",
-                        "暂无活动连接",
-                        "经过公网出口的连接会显示在这里。",
-                    )
-                }))
-                .children(items)
+            s.traffic.with(|v| {
+                let items = v["connections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| q.is_empty() || c.to_string().to_lowercase().contains(&q))
+                    .take(150)
+                    .map(|c| {
+                        let m = &c["metadata"];
+                        let host = m["host"]
+                            .as_str()
+                            .filter(|x| !x.is_empty())
+                            .or_else(|| m["destinationIP"].as_str())
+                            .unwrap_or("—");
+                        let id = shown(&c["id"]);
+                        let detail = format!(
+                            "{}  ·  {}  ·  ↓ {}   ↑ {}",
+                            shown(&c["rule"]),
+                            shown(&c["chains"][0]),
+                            bytes(&c["download"]),
+                            bytes(&c["upload"])
+                        );
+                        view()
+                            .child(row(
+                                "link",
+                                format!("{host}:{}", shown(&m["destinationPort"])),
+                                detail,
+                                icon("x", MUTED, 17.),
+                                move || s.open(Confirm("close", id.clone())),
+                            ))
+                            .child(line())
+                    })
+                    .collect::<Vec<_>>();
+                card()
+                    .child(items.is_empty().then(|| {
+                        empty(
+                            "activity",
+                            "暂无活动连接",
+                            "经过公网出口的连接会显示在这里。",
+                        )
+                    }))
+                    .children(items)
+            })
         }))
         .child(card().child(link(s, Logs, "查看日志", "")))
         .into_element()
@@ -507,10 +510,14 @@ fn matched_logs<'a>(log: &'a str, level: &str, query: &str) -> Vec<&'a str> {
     let query = query.trim().to_lowercase();
     log.lines()
         .filter(|line| {
+            if line.trim().is_empty() {
+                return false;
+            }
+            if level == "all" && query.is_empty() {
+                return true;
+            }
             let lower = line.to_lowercase();
-            !line.trim().is_empty()
-                && lower.contains(&query)
-                && (level == "all" || lower.contains(level))
+            lower.contains(&query) && (level == "all" || lower.contains(level))
         })
         .collect()
 }
@@ -564,44 +571,45 @@ fn logs(s: State) -> AnyElement {
         .child(dynamic(move || {
             let level = filter.get();
             let q = s.query.get();
-            let log = s.output.get();
-            let matches = matched_logs(&log, level, &q);
-            let count = matches.len();
-            let rows = matches
-                .into_iter()
-                .rev()
-                .take(100)
-                .map(|l| {
-                    let lower = l.to_lowercase();
-                    let color = if lower.contains("error") {
-                        RED
-                    } else if lower.contains("warn") {
-                        0x996410
-                    } else {
-                        INK
-                    };
-                    view()
-                        .p_3()
-                        .child(
-                            text(l.to_owned())
-                                .selectable(true)
-                                .text_size(px(13.))
-                                .text_color(rgb(color)),
-                        )
-                        .child(line())
-                })
-                .collect::<Vec<_>>();
-            card()
-                .child((count > 100).then(|| {
-                    view().p_3().child(note(format!(
-                        "显示最新 100 条，复制全部 {count} 条匹配日志"
-                    )))
-                }))
-                .child(
-                    rows.is_empty()
-                        .then(|| empty("log", "暂无日志", "事件会按时间倒序显示。")),
-                )
-                .children(rows)
+            s.output.with(|log| {
+                let matches = matched_logs(log, level, &q);
+                let count = matches.len();
+                let rows = matches
+                    .into_iter()
+                    .rev()
+                    .take(100)
+                    .map(|l| {
+                        let lower = l.to_lowercase();
+                        let color = if lower.contains("error") {
+                            RED
+                        } else if lower.contains("warn") {
+                            0x996410
+                        } else {
+                            INK
+                        };
+                        view()
+                            .p_3()
+                            .child(
+                                text(l.to_owned())
+                                    .selectable(true)
+                                    .text_size(px(13.))
+                                    .text_color(rgb(color)),
+                            )
+                            .child(line())
+                    })
+                    .collect::<Vec<_>>();
+                card()
+                    .child((count > 100).then(|| {
+                        view().p_3().child(note(format!(
+                            "显示最新 100 条，复制全部 {count} 条匹配日志"
+                        )))
+                    }))
+                    .child(
+                        rows.is_empty()
+                            .then(|| empty("log", "暂无日志", "事件会按时间倒序显示。")),
+                    )
+                    .children(rows)
+            })
         }))
         .child(title("记录级别"))
         .child(dynamic(move || {

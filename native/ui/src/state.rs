@@ -194,6 +194,16 @@ impl State {
                 })
             });
         }
+        if self.page.get_untracked() == Activity && page != Activity {
+            // Retain totals while releasing per-connection metadata.
+            self.traffic.update(|v| {
+                if let Some(fields) = v.as_object_mut() {
+                    if let Some(Value::Array(rows)) = fields.remove("connections") {
+                        fields.insert("count".into(), rows.len().into());
+                    }
+                }
+            });
+        }
         self.query.set(String::new());
         self.message.set(String::new());
         self.output.set(String::new());
@@ -206,10 +216,11 @@ impl State {
     }
     pub fn refresh(self) {
         match self.page.get_untracked() {
-            Home | Devices | Peer(_) => self.call("status", ""),
+            Home => self.call("status", ""),
+            Devices | Peer(_) => self.call("status", "devices"),
             Routes => self.call("routes", ""),
-            Nodes if self.profile.get_untracked().is_empty() => self.call("load", ""),
-            Nodes => self.call("status", ""),
+            Nodes if self.profile.with_untracked(String::is_empty) => self.call("load", ""),
+            Nodes => self.call("status", "nodes"),
             Activity => self.call("connections", ""),
             Logs => self.call("logs", ""),
             Profiles => self.call("profiles", ""),
@@ -252,6 +263,7 @@ impl State {
                     | "connections"
                     | "routes"
                     | "profiles"
+                    | "discover"
                     | "server-info"
                     | "list-profiles"
                     | "preferences"
@@ -262,7 +274,7 @@ impl State {
         if PHONE && leave {
             dismiss_keyboard();
         }
-        if op == "check-release" {
+        if matches!(op, "check-release" | "discover") {
             self.data.set(Value::Null);
         }
         self.pending.set(Some(op));
@@ -300,8 +312,9 @@ impl State {
                 }
                 match result {
                     Err(e) if !moved => self.fail(e),
-                    Ok(v) => {
-                        self.sync(&v, !moved);
+                    Ok(mut v) => {
+                        let message = v.get_mut("message").map(Value::take);
+                        self.sync(&mut v, !moved);
                         if moved {
                             return;
                         }
@@ -336,9 +349,9 @@ impl State {
                         ) {
                             self.call("status", "");
                         }
-                        if let Some(msg) = v["message"].as_str() {
+                        if let Some(Value::String(msg)) = message {
                             if !msg.is_empty() && msg != "已完成" {
-                                self.message.set(msg.to_string());
+                                self.message.set(msg);
                                 let ticket = self.serial.get_untracked();
                                 timer(Duration::from_secs(3)).await;
                                 if ticket == self.serial.get_untracked()
@@ -354,15 +367,17 @@ impl State {
             })
         });
     }
-    fn sync(self, v: &Value, current: bool) {
-        if let Some(status) = v.get("status") {
-            self.status.set(status.clone());
-        }
-        if let Some(routes) = v.get("routes") {
-            self.routes.set(routes.clone());
-        }
-        if let Some(stats) = v.get("traffic") {
-            self.traffic.set(stats.clone());
+    fn sync(self, v: &mut Value, current: bool) {
+        for (key, signal) in [
+            ("status", self.status),
+            ("routes", self.routes),
+            ("traffic", self.traffic),
+        ] {
+            if let Some(value) = v.get_mut(key) {
+                if key != "traffic" || current {
+                    signal.set(value.take());
+                }
+            }
         }
         for (key, signal) in [
             ("profile", self.profile),
@@ -370,13 +385,13 @@ impl State {
             ("url", self.url),
             ("selected", self.selected),
         ] {
-            if let Some(value) = v[key].as_str() {
-                signal.set(value.into());
+            if let Some(Value::String(value)) = v.get_mut(key) {
+                signal.set(std::mem::take(value));
             }
         }
         if current {
-            if let Some(out) = v["output"].as_str() {
-                self.output.set(out.into());
+            if let Some(Value::String(out)) = v.get_mut("output") {
+                self.output.set(std::mem::take(out));
             }
             if let Some(filter) = v.get("appFilter") {
                 self.data.update(|data| {
@@ -390,7 +405,7 @@ impl State {
                 "profiles",
                 "management",
                 "preferences",
-                "routes",
+                "discovery",
                 "saved",
                 "records",
                 "release",
@@ -398,32 +413,38 @@ impl State {
             .iter()
             .any(|k| v.get(*k).is_some())
             {
-                self.data.set(v.clone());
+                self.data.set(v.take());
             }
         }
     }
     pub fn start(self) {
-        spawn(async move {
-            self.call("load", "");
-            loop {
-                timer(Duration::from_secs(4)).await;
-                let page = self.page.get_untracked();
-                if self.pending.get_untracked().is_some() {
-                    continue;
-                }
-                let op = match page {
-                    Home | Devices | Peer(_) | Nodes => "status",
-                    Activity => "connections",
-                    Logs => "logs",
-                    _ => continue,
-                };
-                let ticket = self.serial.get_untracked();
-                if let Ok(v) = port::execute(op, "").await {
-                    if self.page.get_untracked() == page && self.serial.get_untracked() == ticket {
-                        self.sync(&v, true);
+        self.call("load", "");
+        while_visible(move || {
+            let page = self.page.get();
+            let (op, scope) = match page {
+                Home => ("status", ""),
+                Devices | Peer(_) => ("status", "devices"),
+                Nodes => ("status", "nodes"),
+                Activity => ("connections", ""),
+                Logs => ("logs", ""),
+                _ => return,
+            };
+            spawn(async move {
+                loop {
+                    timer(Duration::from_secs(4)).await;
+                    if self.pending.get_untracked().is_some() {
+                        continue;
+                    }
+                    let ticket = self.serial.get_untracked();
+                    if let Ok(mut v) = port::execute(op, scope).await {
+                        if self.page.get_untracked() == page
+                            && self.serial.get_untracked() == ticket
+                        {
+                            self.sync(&mut v, true);
+                        }
                     }
                 }
-            }
+            });
         });
     }
 }

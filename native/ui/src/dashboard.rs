@@ -212,13 +212,21 @@ pub fn home(s: State) -> AnyElement {
                         .child(link(s, Nodes, heading, sub))
                 }))
                 .child(dynamic(move || {
-                    let raw = s.status.get();
-                    let peers = raw["peers"]["details"].as_array();
-                    let count = peers.map_or(0, Vec::len);
-                    let online = peers.map_or(0, |p| {
-                        p.iter()
-                            .filter(|v| status_label(&v["status"]) == "已连接")
-                            .count()
+                    let (count, online) = s.status.with(|raw| {
+                        let peers = &raw["peers"];
+                        if let Some(rows) = peers["details"].as_array() {
+                            (
+                                rows.len(),
+                                rows.iter()
+                                    .filter(|v| status_label(&v["status"]) == "已连接")
+                                    .count(),
+                            )
+                        } else {
+                            (
+                                peers["count"].as_u64().unwrap_or(0) as usize,
+                                peers["online"].as_u64().unwrap_or(0) as usize,
+                            )
+                        }
                     });
                     let sub = if count == 0 {
                         "查看设备与路由".to_string()
@@ -267,7 +275,7 @@ pub fn home(s: State) -> AnyElement {
                             .child(stat(
                                 "activity",
                                 "活跃连接",
-                                v["connections"].as_array().map_or(0, Vec::len).to_string(),
+                                v["count"].as_u64().unwrap_or(0).to_string(),
                             ))
                     })),
             ),

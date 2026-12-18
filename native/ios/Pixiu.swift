@@ -93,7 +93,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         func request(_ op: String, _ arg: String, reply: @escaping (Any?) -> Void) {
             let vpn = vm.networkExtensionAdapter
             if vm.mdmRestrictions.features.disableNetworks &&
-                ["store","apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
+                ["discover","store","apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
             switch op {
             case "resources":
                 reply(resourceSample())
@@ -122,6 +122,14 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     }
                     reply(["profiles":rows])
                 } catch {reply(nil)}
+            case "discover":
+                guard let profile = ProfileManager.shared.activeProfile(),
+                      let address = managementAddress(profile.id) else {reply(nil);return}
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let raw = NetBirdSDKPixiuDiscover(address, pixiuResolvers(), nil)
+                    let result = try? JSONSerialization.jsonObject(with: Data(raw.utf8))
+                    DispatchQueue.main.async { reply(result) }
+                }
             case "server-info":
                 guard let profile = ProfileManager.shared.activeProfile(),
                       let address = managementAddress(profile.id) else {reply(nil);return}
@@ -205,13 +213,20 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)?.set(arg,forKey:GlobalConstants.keyWifiBlacklist)
                 reply(["wifi":arg,"message":"已保存"])
             case "load","status":
-                let peers = vm.peerViewModel.peerInfo.map { p in
-                    ["fqdn":p.fqdn,"netbirdIp":p.ip,"status":p.connStatus,
-                     "connectionType":p.relayed ? "Relay" : "P2P","latency":p.latency,
-                     "transferReceived":String(p.bytesRx),"transferSent":String(p.bytesTx)]
+                let devices = vm.peerViewModel.peerInfo
+                var peers: [String:Any] = [:]
+                if arg == "devices" {
+                    peers["details"] = devices.map { p in
+                        ["fqdn":p.fqdn,"netbirdIp":p.ip,"status":p.connStatus,
+                         "connectionType":p.relayed ? "Relay" : "P2P","latency":p.latency,
+                         "transferReceived":String(p.bytesRx),"transferSent":String(p.bytesTx)]
+                    }
+                } else if arg != "nodes" {
+                    peers["count"] = devices.count
+                    peers["online"] = devices.lazy.filter { $0.connStatus.lowercased() == "connected" || $0.connStatus == "已连接" }.count
                 }
                 let status: [String:Any] = ["netbirdIp":vm.ip,"fqdn":vm.fqdn,"daemonStatus":vm.extensionStateText,
-                    "engine":selected.isEmpty ? "未指定" : selected,"peers":["details":peers]]
+                    "engine":selected.isEmpty ? "未指定" : selected,"peers":peers]
                 var result: [String:Any] = ["status":status,"selected":selected]
                 if op == "load" {
                     #if targetEnvironment(simulator)
@@ -250,7 +265,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 if op == "select-route" {vpn.selectRoutes(id:arg,completion:done)} else {vpn.deselectRoutes(id:arg,completion:done)}
             case "details","logs":
                 vpn.sendPixiu("PixiuLogs") { answer in reply(answer.map { ["output":$0] }) }
-            case "connections","settings","close":
+            case "traffic","connections","settings","close":
                 vpn.sendPixiu("PixiuControl:" + op + ":" + arg) {reply($0)}
             case "store":
                 do {

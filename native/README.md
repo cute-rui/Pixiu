@@ -41,7 +41,7 @@ Android 和 iOS 启用该节点或载入明确设置 `ipv6: false` 的配置时�
 
 桌面版读取系统配置目录下的 `pixiu.toml`，其中 `netbird_binary` 和 `mihomo_binary` 可指定其他可执行文件的绝对路径。默认优先使用同目录下的随包程序，其次是 PATH。新建配置默认只监听本地混合代理端口 7890。TUN 需要系统网络管理权限。不要同时运行占用相同端口的其他程序。
 
-同级的 `pixiu-native/` 保存编辑中的 `profile.yaml`、派生的 `config.yaml`、运行记录、控制器密钥和日志。配置文件与订阅地址可能包含凭据，请勿直接上传。桌面端可另存和恢复本地配置。通过管理服务器的 `_pixiu._tcp` 记录发现订阅时，请核对地址后再导入。CLI 的 `pixiu update` 读取 TOML 中的 `remote`。只使用手动配置时可将该字段留空。
+同级的 `pixiu-native/` 保存编辑中的 `profile.yaml`、派生的 `config.yaml`、运行记录、控制器密钥和日志。配置文件与订阅地址可能包含凭据，请勿直接上传。桌面端可另存和恢复本地配置。CLI 的 `pixiu update` 读取 TOML 中的 `remote`。只使用手动配置时可将该字段留空。
 
 ## Rust CLI
 
@@ -81,3 +81,15 @@ The Wi-Fi guard requires an explicit `--yes` on a blocked network. The `cron` co
 3. Mobile still depends on the existing Pixiu diversion and subscription APIs in this repository. Pristine upstream NetBird alone lacks this traffic path. Both SDK scripts add small control files to a disposable source copy. Android replaces the application source sets and reuses the service module. iOS stages a separate project with an explicit source list and a guarded provider-message insertion. The build fails if the dispatch anchor changes. Avoid editing vendored trees as part of an interface update.
 4. Review the native workflow's screenshots, package audit and test logs. To run the credentialed exit test, choose main in Actions → android-ss after the signed packages are available. This test and netbird-peer share a concurrency group. The CI device credentials stay in the disposable runner and emulator.
 5. Test VPN entitlements, login, reconnect, managed settings and background operation on provisioned hardware before distributing a store build. The CI simulator launch only verifies the Swift and Rust host connection.
+
+### 通过 DNS 发现订阅
+
+在「出口 → Mihomo → 导入订阅」选择「发现订阅」。Pixiu 读取当前 NetBird 账户生效的管理域名，忽略管理端口和路径。管理地址为 IP 时请手动填写订阅地址。查询只提供候选地址，点选并核对后再按「导入并应用」替换当前配置。
+
+例如，管理服务器为 `https://mesh.example.org:9443/nb` 时，可在 DNS 中发布以下记录。
+
+```dns
+_pixiu._tcp.mesh.example.org. 300 IN SRV 10 100 8443 profiles.example.org.
+```
+
+目标需可解析，并使用有效的 HTTPS 证书。上例对应 `https://profiles.example.org:8443/pixiu.yaml`。端口为 443 时省略端口号。多条记录按优先级从低到高、同级权重从高到低排列。桌面 CLI 的 `pixiu discover` 输出首个可用地址。

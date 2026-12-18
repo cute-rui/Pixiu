@@ -196,7 +196,7 @@ public final class PixiuActivity extends Activity {
                 return result.put("selected","").put("message","已停用出口");
             case "logs": return result.put("output",service.pixiuLogs());
             case "details": return result.put("output",service.pixiuSupportLog());
-            case "connections": case "close": case "settings":
+            case "traffic": case "connections": case "close": case "settings":
                 return Android.pixiuControl(op,arg);
             case "select-route": case "deselect-route":
             case "select-exit": case "deselect-exit":
@@ -210,16 +210,25 @@ public final class PixiuActivity extends Activity {
                 return result.put("wifi",arg).put("message","已保存");
             case "load": result.put("profile",store.getString("profile","")).put("wifi",prefs.getWifiBlacklist()).put("url",prefs.getPixiuSubscription());
             case "status": case "up": case "down":
-                JSONArray peers=new JSONArray();
-                var info=service==null?null:service.peersInfo();
-                if(info!=null) for(int i=0;i<info.size();i++){
+                boolean details=arg.equals("devices");
+                var peers=new JSONObject();
+                var rows=new JSONArray();
+                var info=service==null || arg.equals("nodes") ? null : service.peersInfo();
+                int count=info==null ? 0 : (int)info.size(), online=0;
+                for(int i=0;i<count;i++){
                     var p=info.get(i);
-                    if(p!=null) peers.put(new JSONObject().put("fqdn",p.getFQDN()).put("netbirdIp",p.getIP())
-                        .put("status",p.getConnStatus()==Android.ConnStatusConnected?"Connected":p.getConnStatus()==Android.ConnStatusConnecting?"Connecting":"Idle")
+                    if(p==null) continue;
+                    long status=p.getConnStatus();
+                    if(status==Android.ConnStatusConnected) online++;
+                    if(!details) continue;
+                    rows.put(new JSONObject().put("fqdn",p.getFQDN()).put("netbirdIp",p.getIP())
+                        .put("status",status==Android.ConnStatusConnected?"Connected":status==Android.ConnStatusConnecting?"Connecting":"Idle")
                         .put("connectionType",p.getRelayed()?"Relay":"P2P").put("latency",p.getLatency())
                         .put("transferReceived",p.getBytesRx()).put("transferSent",p.getBytesTx())
                         .put("netbirdIpv6",p.getIPv6()).put("lastWireguardHandshake",p.getLastWireguardHandshake()));
                 }
+                peers.put("count",count).put("online",online);
+                if(details) peers.put("details",rows);
                 String selected=service==null?"":service.active;
                 String state=service==null?"未连接":service.state;
                 String fqdn=service==null?"":service.fqdn;
@@ -228,7 +237,7 @@ public final class PixiuActivity extends Activity {
                 return result.put("selected",selected).put("status",new JSONObject()
                     .put("fqdn",fqdn).put("netbirdIp",ip).put("daemonStatus",state)
                     .put("exitNotice",service==null?"":service.notice)
-                    .put("engine",selected.isEmpty()?"未指定":selected).put("peers",new JSONObject().put("details",peers)));
+                    .put("engine",selected.isEmpty()?"未指定":selected).put("peers",peers));
             default: return Account.request(this,service,op,arg);
         }
     }
