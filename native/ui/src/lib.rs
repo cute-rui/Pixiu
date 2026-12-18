@@ -28,6 +28,7 @@ fn mobile_host_has_only_the_pixiu_handler() {
     let access = root.capabilities_ref().unwrap();
     assert_eq!(access.host, ["pixiu"]);
     assert!(access.clipboard);
+    assert!(access.open_url.is_some());
 }
 
 #[native_module("pixiu/native")]
@@ -220,7 +221,7 @@ fn navigation(s: State, side: bool) -> AnyElement {
         .child(side.then(|| view().flex_1()))
         .child(side.then(|| {
             view().gap_2().px_3().child(line()).child(
-                text("Pixiu  /  v".to_owned() + env!("CARGO_PKG_VERSION"))
+                text(format!("Pixiu  /  {}", pixiu_core::release::VERSION))
                     .text_size(px(12.))
                     .text_color(rgb(MUTED)),
             )
@@ -274,6 +275,8 @@ fn header(s: State) -> AnyElement {
                     "subscribe" => "正在导入",
                     "select" | "switch-profile" | "apps-use" => "正在切换",
                     "copy-logs" => "正在复制",
+                    "check-release" => "检查更新",
+                    "open-release" => "打开下载",
                     "apps" => "读取应用",
                     "status" | "load" | "logs" | "connections" | "routes" | "profiles"
                     | "preferences" => "正在加载",

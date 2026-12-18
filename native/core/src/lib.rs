@@ -8,6 +8,7 @@ use url::Url;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod desktop;
+pub mod release;
 
 pub const DEFAULT: &str = r#"mixed-port: 7890
 mode: rule

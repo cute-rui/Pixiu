@@ -21,6 +21,8 @@ Check the download against `SHA256SUMS`. Keep all files in the extracted folder 
 
 Desktop builds have no publisher signature or notarization. Android uses application ID `io.github.cute_rui.pixiu`. Back up your configuration before replacing an existing client. For iOS, use matching App Group and Network Extensions entitlements in both targets. Simulator builds can render the interface but cannot provide a device VPN.
 
+Use **设置 → 检查更新** or `pixiu upgrade --check` to look up a newer package for this device on GitHub Releases. The version includes the first seven characters of the commit hash. Installation remains manual.
+
 ## Traffic
 
 The private network keeps overlay prefixes and selected non-default routes. The public exit follows the profile's rules, including rule providers and domain policies. The mobile VPN owns the tunnel, protects outgoing sockets from recapture and passes private DNS suffixes to NetBird. On desktop the runtime copy excludes private routes and peer endpoints from the Mihomo TUN. New desktop profiles start in local proxy mode on port 7890. Enable TUN explicitly if you want system-wide routing.

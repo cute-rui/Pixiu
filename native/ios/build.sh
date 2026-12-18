@@ -18,10 +18,13 @@ cd "$host"
 xcodegen generate
 xcodebuild build -quiet -project Pixiu.xcodeproj -scheme Pixiu -configuration Release \
  -destination "$destination" -derivedDataPath "$RUNNER_TEMP/Derived" \
+ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MARKETING_VERSION="$PIXIU_VERSION" \
  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 app="$RUNNER_TEMP/Derived/Build/Products/Release-$sdk/Pixiu.app"
 test -f "$app/PlugIns/Tunnel.appex/Tunnel"
 test -x "$app/Pixiu"
+test "$(plutil -extract PixiuVersion raw "$app/Info.plist")" = "$PIXIU_VERSION_NAME"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$PIXIU_VERSION"
 if find "$app" \( -iname '*netbird*logo*' -o -name 'button-*.json' -o -name '*Widget*.appex' -o -name 'Lottie*' -o -name 'index.html' \) | grep .; then exit 1; fi
 strings "$app/Pixiu" > "$RUNNER_TEMP/pixiu-symbols"
 if grep -E 'iOSMainView|iOSConnectionView|RouteTabView|FirstLaunchView|PixiuOverlay|完整 NetBird 客户端' "$RUNNER_TEMP/pixiu-symbols"; then exit 1; fi

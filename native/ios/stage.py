@@ -1,5 +1,6 @@
 """Assemble only the service, its models, and the Pixiu shell in a new project."""
 from pathlib import Path
+import os
 import plistlib
 import shutil
 import sys
@@ -22,6 +23,7 @@ shutil.copy(upstream / "NetBird/NetBird.entitlements", host / "Pixiu.entitlement
 (host / "Info.plist").write_bytes(plistlib.dumps({
     "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
     "UILaunchScreen": {},
+    "PixiuVersion": os.environ["PIXIU_VERSION_NAME"],
 }))
 provider = host / "NetbirdNetworkExtension/PacketTunnelProvider.swift"
 anchor = '        case let s where s.hasPrefix("PixiuSub:"):'

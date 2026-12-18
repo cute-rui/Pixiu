@@ -1,10 +1,10 @@
 use anyhow::{Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand};
-use pixiu_core::{Profile, desktop::*};
+use pixiu_core::{Profile, desktop::*, release};
 use std::{fs, io::Read, process::Command};
 
 #[derive(Parser)]
-#[command(version, about = "Manage NetBird and Mihomo")]
+#[command(version = release::VERSION, about = "Manage NetBird and Mihomo")]
 struct Args {
     #[command(subcommand)]
     command: Action,
@@ -54,6 +54,7 @@ enum Action {
         #[arg(value_parser=["enable","disable","status"])]
         action: String,
     },
+    /// Check GitHub Releases and print the matching download without installing it.
     Upgrade {
         #[arg(long)]
         check: bool,
@@ -227,9 +228,14 @@ fn main() -> Result<()> {
             print!("{}", read(&path, "disabled\n")?);
         }
         Action::Upgrade { check } => {
-            println!("pixiu {}", env!("CARGO_PKG_VERSION"));
+            println!("pixiu {}", release::VERSION);
             if check {
-                println!("https://github.com/cute-rui/Pixiu/releases");
+                match check_release()? {
+                    Some(update) => println!("Update available {}\n{}", update.version, update.url),
+                    None => println!("No newer release available"),
+                }
+            } else {
+                println!("{}", release::PAGE);
             }
         }
         Action::Netbird { args } => std::process::exit(

@@ -6,7 +6,9 @@ assets="${1:?asset directory is required}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 sha="${GITHUB_SHA:?GITHUB_SHA is required}"
 tag=prerelease
-title="Pixiu main prerelease $sha"
+version="${PIXIU_VERSION_NAME:?missing package version}"
+build="${GITHUB_RUN_NUMBER:?missing build number}"
+title="Pixiu $version"
 ref="${GITHUB_REF:-}"
 server="${GITHUB_SERVER_URL:-https://github.com}"
 
@@ -48,6 +50,7 @@ fi
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
 cat >"$notes" <<EOF
+<!-- pixiu-build $version $build -->
 Rolling prerelease of main at \`${sha}\`.
 
 ${server}/${repo}/commit/${sha}
@@ -78,7 +81,7 @@ publish_once() {
   if existing=$(gh release view "$tag" --repo "$repo" --json targetCommitish --jq .targetCommitish 2>/dev/null); then
     if [ "$existing" = "$sha" ]; then
       gh release upload "$tag" --repo "$repo" --clobber "${files[@]}" || return 1
-      gh release edit "$tag" --repo "$repo" --title "$title" --latest=false
+      gh release edit "$tag" --repo "$repo" --title "$title" --notes-file "$notes" --latest=false
       return $?
     fi
     # ahead means this build is newer than the published prerelease.

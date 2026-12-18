@@ -15,6 +15,12 @@ Android 在“分流 → 应用分流”按名称或包名搜索应用，图标�
 
 Android 支持 VPN 快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需连接规则。“Wi-Fi 限制”记录需确认的网络，识别 SSID 可能需要系统定位权限。设备管理策略可能锁定部分操作。
 
+## 检查更新
+
+在“设置”顶部查看当前版本，点“检查更新”查询 GitHub Releases。发现新版后可点“下载更新”打开匹配当前平台和处理器的安装包。下载完成后请核对 SHA256SUMS 并手动安装。iOS 真机包仍需自行签名。
+
+版本号形如 `0.3.0+340b2ae`，加号后是提交哈希前七位。检查会识别正式版本和 main 的滚动预发布。同一版本按发布构建序号比较，重复发布同一提交不会提示更新。检查只在手动触发时访问公开发布列表。
+
 ## 配置
 
 桌面版读取系统配置目录下的 `pixiu.toml`，其中 `netbird_binary` 和 `mihomo_binary` 可指定其他可执行文件的绝对路径。默认优先使用同目录下的随包程序，其次是 PATH。新建配置默认只监听本地混合代理端口 7890。TUN 需要系统网络管理权限。不要同时运行占用相同端口的其他程序。
@@ -26,6 +32,8 @@ Android 支持 VPN 快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需�
 Run `pixiu --help` or `pixiu COMMAND --help`. The CLI retains the original commands, passes interactive NetBird commands through to the installed binary, and accepts a YAML document or proxy password on standard input.
 
 ```sh
+pixiu --version
+pixiu upgrade --check
 pixiu init --yes
 pixiu nb status --json
 pixiu nb networks list
@@ -47,7 +55,7 @@ pixiu flush-dns
 pixiu stop
 ```
 
-The Wi-Fi guard requires an explicit `--yes` on a blocked network. The `cron` command records a schedule for the user to install. Upgrade reports the version and release location. Uninstall removes only the native runtime directory, preserving the shared config. The GUI has no arbitrary shell command field.
+The Wi-Fi guard requires an explicit `--yes` on a blocked network. The `cron` command records a schedule for the user to install. `pixiu upgrade --check` queries public releases and prints a matching download URL when available. Uninstall removes only the native runtime directory, preserving the shared config. The GUI has no arbitrary shell command field.
 
 ## Maintaining the integrations
 

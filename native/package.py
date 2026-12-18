@@ -61,7 +61,11 @@ for name in ["mihomo","netbird"]:
     (exe/(name+suffix)).chmod(0o755)
 expected = {name+suffix for name in ("pixiu","pixiu-ui","netbird","mihomo")}
 assert {p.name for p in exe.iterdir()} == expected
-subprocess.run([str(exe/("pixiu"+suffix)), "nb", "version"], check=True)
+cli = str(exe / ("pixiu" + suffix))
+version = subprocess.check_output([cli, "--version"], text=True).strip()
+if version != "pixiu " + os.environ["PIXIU_VERSION_NAME"]:
+    raise RuntimeError("Unexpected CLI version: " + version)
+subprocess.run([cli, "nb", "version"], check=True)
 subprocess.run([str(exe/("mihomo"+suffix)), "-v"], check=True)
 
 shutil.copyfile("../netbird/LICENSE",root/"LICENSE-NetBird.txt")
@@ -72,7 +76,8 @@ if system == "darwin":
     (contents/"Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier":"io.github.cute-rui.pixiu", "CFBundleExecutable":"pixiu-ui",
         "CFBundleDisplayName":"Pixiu","CFBundleName":"Pixiu","CFBundlePackageType":"APPL",
-        "CFBundleVersion":"3","CFBundleShortVersionString":"0.3.0","CFBundleIconFile":"Pixiu.icns",
+        "CFBundleVersion":os.environ["GITHUB_RUN_NUMBER"],"CFBundleShortVersionString":os.environ["PIXIU_VERSION"],
+        "PixiuVersion":os.environ["PIXIU_VERSION_NAME"],"CFBundleIconFile":"Pixiu.icns",
         "NSHighResolutionCapable":True,
     }))
     resources=contents/"Resources"

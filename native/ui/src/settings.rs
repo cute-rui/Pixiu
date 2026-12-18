@@ -1,9 +1,62 @@
 use super::*;
 
+fn updates(s: State) -> AnyElement {
+    card()
+        .p_3()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(brand())
+                .child(
+                    view()
+                        .flex_1()
+                        .gap_1()
+                        .child(title("Pixiu"))
+                        .child(note(pixiu_core::release::VERSION)),
+                )
+                .child(action("检查更新", false, move || {
+                    s.call("check-release", "")
+                })),
+        )
+        .child(dynamic(move || {
+            let data = s.data.get();
+            let update = data.get("release")?;
+            Some(if let Some(url) = update["url"].as_str() {
+                let url = url.to_owned();
+                view()
+                    .gap_2()
+                    .child(line())
+                    .child(title(format!("发现新版本 {}", shown(&update["version"]))))
+                    .child(note(
+                        if cfg!(all(target_os = "ios", not(target_abi = "sim"))) {
+                            "下载未签名的 IPA 后，需自行签名安装。"
+                        } else {
+                            "从 GitHub 下载适用于此设备的安装包。"
+                        },
+                    ))
+                    .child(action("下载更新", true, move || {
+                        s.call("open-release", &url)
+                    }))
+            } else {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(icon("ok", TEAL, 17.))
+                    .child(note("已是最新版本"))
+            })
+        }))
+        .into_element()
+}
+
 pub fn page(s: State, p: Page) -> AnyElement {
     match p {
         Settings => view()
             .gap_4()
+            .child(updates(s))
             .child(
                 card()
                     .child(link(s, Profiles, "网络账户", "管理个人和工作网络"))
@@ -27,16 +80,6 @@ pub fn page(s: State, p: Page) -> AnyElement {
                     .child(link(s, Logs, "运行日志", "查看和筛选最近事件"))
                     .child(line())
                     .child(link(s, Diagnostics, "诊断", "查看服务状态和连接信息")),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .p_2()
-                    .child(brand())
-                    .child(title("Pixiu"))
-                    .child(note(env!("CARGO_PKG_VERSION"))),
             )
             .into_element(),
         Profiles => view()

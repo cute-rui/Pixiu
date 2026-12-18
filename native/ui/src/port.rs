@@ -15,6 +15,9 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
     use anyhow::{Context, bail, ensure};
     use pixiu_core::desktop::{Desktop, fetch};
     use std::process::Command;
+    if op == "check-release" {
+        return Ok(json!({"release": pixiu_core::desktop::check_release()?}));
+    }
     let d = Desktop::open()?;
     let nb = |args: &[&str]| d.netbird(args);
     let mut v = json!({});
@@ -240,6 +243,17 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     use nsh_core::prelude::host_call;
+    if op == "check-release" {
+        let response = host_call(
+            "pixiu",
+            json!({"op":"fetch", "arg":pixiu_core::release::FEED}),
+        )
+        .await
+        .map_err(|_| "无法连接 GitHub，请稍后重试".to_owned())?;
+        let release = pixiu_core::release::check(response.as_str().unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        return Ok(json!({"release":release}));
+    }
     let mut arg = arg.to_owned();
     let mut op = op;
     // A NetBird default route and a Mihomo exit cannot both own the

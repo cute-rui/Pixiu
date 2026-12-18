@@ -244,6 +244,9 @@ impl State {
         if PHONE && leave {
             dismiss_keyboard();
         }
+        if op == "check-release" {
+            self.data.set(Value::Null);
+        }
         self.pending.set(Some(op));
         let from = self.page.get_untracked();
         let arg = arg.to_owned();
@@ -253,7 +256,13 @@ impl State {
         let ticket = self.serial.get_untracked();
         self.owner.run(|| {
             spawn(async move {
-                let result = if op == "copy-logs" {
+                let result = if op == "open-release" {
+                    if open_url(arg).await {
+                        Ok(json!({}))
+                    } else {
+                        Err("无法打开浏览器，请从 GitHub Releases 下载".to_owned())
+                    }
+                } else if op == "copy-logs" {
                     match set_clipboard_text(arg).await {
                         ClipboardWrite::Failed => Err("无法写入剪贴板，请重试".to_owned()),
                         ClipboardWrite::Written | ClipboardWrite::Requested => {
@@ -348,9 +357,16 @@ impl State {
                     }
                 });
             }
-            if ["profiles", "preferences", "routes", "saved", "records"]
-                .iter()
-                .any(|k| v.get(*k).is_some())
+            if [
+                "profiles",
+                "preferences",
+                "routes",
+                "saved",
+                "records",
+                "release",
+            ]
+            .iter()
+            .any(|k| v.get(*k).is_some())
             {
                 self.data.set(v.clone());
             }

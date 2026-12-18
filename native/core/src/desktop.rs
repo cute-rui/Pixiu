@@ -79,6 +79,19 @@ fn http() -> ureq::Agent {
         .redirects(0)
         .build()
 }
+pub fn check_release() -> Result<Option<release::Update>> {
+    let mut raw = String::new();
+    http()
+        .get(release::FEED)
+        .set("User-Agent", &format!("Pixiu/{}", release::VERSION))
+        .call()
+        .map_err(|_| anyhow!("无法连接 GitHub，请稍后重试"))?
+        .into_reader()
+        .take(8 * 1024 * 1024 + 1)
+        .read_to_string(&mut raw)?;
+    release::check(&raw)
+}
+
 pub fn fetch(url: &str) -> Result<String> {
     let parsed = Url::parse(url).map_err(|_| anyhow!("订阅地址无效"))?;
     ensure!(

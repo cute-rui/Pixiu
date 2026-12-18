@@ -1,5 +1,6 @@
 """Drive the new activity through Android's accessibility tree on the CI emulator."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import time
@@ -101,6 +102,9 @@ if __name__ == "__main__":
     Path("native-android-policy.png").write_bytes(adb("exec-out", "screencap", "-p"))
     check_scenes()
     find("设置", True)
+    find(os.environ["PIXIU_VERSION_NAME"])
+    find("检查更新")
+    Path("native-android-settings.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("活动连接", True)
     find("活跃连接")
     find("设置", True)

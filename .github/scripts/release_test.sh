@@ -5,6 +5,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 publish="$root/.github/scripts/publish-rolling-prerelease.sh"
 fail=0
+export PIXIU_VERSION_NAME="0.3.0+abc1234"
+export GITHUB_RUN_NUMBER=27
 
 assert_ok() {
   if ! "$@"; then
@@ -66,8 +68,19 @@ if [ "$1" = "api" ]; then
   echo "unexpected api: $*" >&2
   exit 1
 fi
+if [ "$1" = release ] && { [ "$2" = create ] || [ "$2" = edit ]; }; then
+  prev=""
+  for arg in "$@"; do
+    if [ "$prev" = --notes-file ]; then
+      grep -Fqx '<!-- pixiu-build 0.3.0+abc1234 27 -->' "$arg" || exit 1
+      exit 0
+    fi
+    prev="$arg"
+  done
+  exit 1
+fi
 case "$1 $2" in
-  "release delete"|"release create"|"release upload"|"release edit") exit 0 ;;
+  "release delete"|"release upload") exit 0 ;;
 esac
 echo "unexpected gh invocation: $*" >&2
 exit 1
@@ -120,7 +133,7 @@ fi
 assert_ok has_arg "upload"
 assert_ok has_arg "--clobber"
 assert_ok has_arg "edit"
-assert_ok has_arg "Pixiu main prerelease abc123"
+assert_ok has_arg "Pixiu 0.3.0+abc1234"
 for name in "${packages[@]}" SHA256SUMS; do
   assert_ok has_arg "$assets/$name"
 done
@@ -135,7 +148,7 @@ assert_ok has_arg "--latest=false"
 assert_ok has_arg "--target"
 assert_ok has_arg "abc123"
 assert_ok has_arg "prerelease"
-assert_ok has_arg "Pixiu main prerelease abc123"
+assert_ok has_arg "Pixiu 0.3.0+abc1234"
 
 FAKE_RELEASE_EXISTS=0 FAKE_MAIN_SHA=abc123 run_publish "$assets"
 if has_arg "delete" || has_arg "upload"; then
@@ -143,7 +156,7 @@ if has_arg "delete" || has_arg "upload"; then
   fail=1
 fi
 assert_ok has_arg "create"
-assert_ok has_arg "Pixiu main prerelease abc123"
+assert_ok has_arg "Pixiu 0.3.0+abc1234"
 
 FAKE_RELEASE_EXISTS=1 FAKE_RELEASE_SHA=newersha FAKE_COMPARE_STATUS=behind FAKE_MAIN_SHA=abc123 run_publish "$assets"
 if has_arg "delete" || has_arg "upload" || has_arg "create"; then

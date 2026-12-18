@@ -13,6 +13,10 @@ fn open_control_surfaces() {
     ] {
         app.press(&format!("role:button[{button}]")).unwrap();
         app.wait_for(title).unwrap();
+        if button == "设置" {
+            app.wait_for("role:button[检查更新]").unwrap();
+            app.wait_for(pixiu_core::release::VERSION).unwrap();
+        }
         app.wait_for_gone("正在加载", std::time::Duration::from_secs(4))
             .unwrap();
     }
