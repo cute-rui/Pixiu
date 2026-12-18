@@ -64,6 +64,7 @@ fn indicator(busy: impl Fn() -> bool + Copy + 'static, color: u32) -> AnyElement
     dynamic(move || {
         busy().then(|| {
             view()
+                .test_id("action-loading")
                 .absolute()
                 .top_0()
                 .left_0()
@@ -300,4 +301,39 @@ pub fn info(label: &str, value: impl Into<String>) -> AnyElement {
                 .text_size(px(14.)),
         )
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn PendingActions() -> impl IntoElement {
+        app_window().id("main").content(|| {
+            let s = State::new();
+            provide_context(s);
+            view()
+                .children(["one", "two"].map(|label| {
+                    view().test_id(label).child(action(label, true, move || {
+                        s.serial.update(|n| *n += 1);
+                        s.pending.set(Some("apply"));
+                    }))
+                }))
+                .child(action("finish", false, move || s.pending.set(None)))
+        })
+    }
+
+    #[test]
+    fn only_the_pressed_button_spins_until_completion() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<PendingActions>())).unwrap();
+        app.wait_for("role:button[two]").unwrap();
+        app.press("role:button[two]").unwrap();
+        app.wait_for("id:two >> id:action-loading").unwrap();
+        assert_eq!(app.screen().count("id:action-loading").unwrap(), 1);
+        app.press("role:button[finish]").unwrap();
+        app.wait_for_gone("id:action-loading", Duration::from_secs(2))
+            .unwrap();
+    }
 }

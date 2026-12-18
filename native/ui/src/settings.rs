@@ -428,7 +428,7 @@ fn logs(s: State) -> AnyElement {
             ] {
                 items.push((label, pick == key, Box::new(move || filter.set(key))));
             }
-            segment(items)
+            view().test_id("log-filter").child(segment(items))
         }))
         .child(
             view()
@@ -737,7 +737,7 @@ mod tests {
     fn copy_button_writes_filtered_logs_to_the_clipboard() {
         let mut app = Headless::start(EngineConfig::new(Root::of::<LogWindow>())).unwrap();
         app.wait_for("复制日志").unwrap();
-        app.press("role:button[警告]").unwrap();
+        app.press("id:log-filter >> role:button[警告]").unwrap();
         app.press("role:button[复制日志]").unwrap();
         app.wait_for("已复制日志").unwrap();
         assert_eq!(app.screen().clipboard(), Some("WARN first\nwarn second"));

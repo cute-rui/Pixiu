@@ -83,16 +83,22 @@ public final class PixiuActivity extends Activity {
         }
         public void onServiceDisconnected(ComponentName c) {vpn=null;listener.onDisconnected();}
     };
-    private void extend() {
+    private void extend(NshHostReply reply) {
         vpn.extendAuthSession(login,false,new ErrListener() {
-            public void onSuccess() { toast("已延长会话"); }
-            public void onError(Exception e) { toast("无法延长会话"); }
+            public void onSuccess() {
+                if (reply == null) toast("已延长会话");
+                else reply.resolve(java.util.Collections.singletonMap("message", "已延长会话"));
+            }
+            public void onError(Exception e) {
+                if (reply == null) toast("无法延长会话");
+                else reply.reject("无法延长会话");
+            }
         });
     }
     private void checkIntent(Intent intent) {
         if (vpn!=null && VPNService.ACTION_EXTEND_SESSION.equals(intent.getAction())) {
             intent.setAction(null);
-            extend();
+            extend(null);
         }
     }
     @Override protected void onNewIntent(Intent intent) {
@@ -145,7 +151,7 @@ public final class PixiuActivity extends Activity {
         if ("up".equals(op)||"down".equals(op)||"extend".equals(op)) {
             if (vpn==null) {reply.reject("服务正在启动，请稍后再试");return;}
             if ("down".equals(op)) {state="断开中"; vpn.stopEngine();}
-            else if ("extend".equals(op)) extend();
+            else if ("extend".equals(op)) {extend(reply); return;}
             else if (WifiBlacklist.listed(this)) {
                 new AlertDialog.Builder(this).setMessage(WifiBlacklist.warning(WifiBlacklist.currentSsid(this)))
                     .setPositiveButton("仍然连接",(dialog,idx)->connect()).setNegativeButton("取消",null).show();
@@ -223,7 +229,7 @@ public final class PixiuActivity extends Activity {
                 prefs.setWifiBlacklist(arg);
                 return result.put("wifi",arg).put("message","已保存");
             case "load": result.put("profile",store.getString("profile","")).put("wifi",prefs.getWifiBlacklist()).put("url",prefs.getPixiuSubscription());
-            case "status": case "up": case "down": case "extend":
+            case "status": case "up": case "down":
                 JSONArray peers=new JSONArray();
                 var info=service==null?null:service.peersInfo();
                 if(info!=null) for(int i=0;i<info.size();i++){

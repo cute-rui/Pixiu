@@ -126,8 +126,8 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()],
                        "cellularPolicy":vm.onDemandCellularPolicy.rawValue,"wifiPolicy":vm.onDemandWiFiPolicy.rawValue,
                        "ssids":vm.onDemandWiFiNetworks])
-            case "up": vm.connect(); reply(["message":"已请求连接"])
-            case "down": vm.close(); reply(["message":"已请求断开"])
+            case "up": vm.connect(); request("status", "", reply: reply)
+            case "down": vm.close(); request("status", "", reply: reply)
             case "wifi":
                 if !arg.isEmpty && location.authorizationStatus == .notDetermined {location.requestWhenInUseAuthorization()}
                 UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)?.set(arg,forKey:GlobalConstants.keyWifiBlacklist)

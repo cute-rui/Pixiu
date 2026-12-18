@@ -3,7 +3,9 @@ use super::*;
 fn status_label(raw: &Value) -> &str {
     match raw.as_str().unwrap_or_default() {
         "Connected" | "connected" | "已连接" => "已连接",
-        "Connecting" | "Connecting..." | "connecting" | "连接中" => "正在连接",
+        "Connecting" | "Connecting..." | "Reconnecting..." | "connecting" | "连接中" => {
+            "正在连接"
+        }
         "Disconnecting" | "Disconnecting..." | "断开中" => "正在断开",
         "NeedsLogin" | "LoginFailed" | "需要登录" => "需要登录",
         "Offline" | "No network" | "网络不可用" => "网络不可用",
@@ -72,13 +74,12 @@ fn hero(s: State) -> AnyElement {
                     let st = s.status.get();
                     let pending = s.pending.get();
                     let busy = matches!(pending, Some("up" | "down"));
-                    let connecting =
-                        matches!(status_label(&st["daemonStatus"]), "正在连接" | "正在断开");
-                    let disconnect = s.connected()
-                        || matches!(status_label(&st["daemonStatus"]), "正在连接" | "等待登录");
+                    let status = status_label(&st["daemonStatus"]);
+                    let connecting = matches!(status, "正在连接" | "正在断开");
+                    let disconnect = s.connected() || matches!(status, "正在连接" | "等待登录");
                     let label = if pending == Some("up") {
                         "正在连接"
-                    } else if pending == Some("down") {
+                    } else if pending == Some("down") || status == "正在断开" {
                         "正在断开"
                     } else if disconnect {
                         "断开连接"
@@ -89,7 +90,7 @@ fn hero(s: State) -> AnyElement {
                     };
                     button()
                         .busy(busy || connecting)
-                        .disabled(busy || status_label(&st["daemonStatus"]) == "正在断开")
+                        .disabled(busy || status == "正在断开")
                         .accessibility_label(label)
                         .flex_row()
                         .gap_2()
