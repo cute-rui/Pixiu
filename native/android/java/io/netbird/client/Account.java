@@ -77,12 +77,20 @@ final class Account {
             return result.put("message","管理服务器已保存");
         }
         if(policy.mdm.hidesAdvancedView()) throw new SecurityException();
+        var mdm=policy.mdm;
+        var locked=new JSONObject()
+            .put("psk",mdm.preSharedKey).put("rosen",mdm.rosenpassEnabled)
+            .put("permissive",mdm.rosenpassPermissive).put("ssh",mdm.allowServerSSH!=null)
+            .put("clientRoutes",mdm.disableClientRoutes).put("serverRoutes",mdm.disableServerRoutes)
+            .put("inbound",mdm.blockInbound).put("jobs",MDMBridge.manages(context,"allowRemoteJobs"));
         if(op.equals("toggle")||op.equals("psk")) {
-            if (policy.features.disableUpdateSettings || (op.equals("psk") && policy.mdm.preSharedKey))
-                throw new SecurityException();
             String option=op.equals("psk")?"psk":arg;
+            if (policy.features.disableUpdateSettings || locked.optBoolean(option)) throw new SecurityException();
             switch(option) {
-                case "psk": cfg.setPreSharedKey(arg); break;
+                case "psk":
+                    if (!op.equals("psk")) throw new IllegalArgumentException();
+                    cfg.setPreSharedKey(arg);
+                    break;
                 case "relay":
                     if(prefs.isConnectionForceRelayed()) prefs.disableForcedRelayConnection();
                     else prefs.enableForcedRelayConnection();
@@ -106,8 +114,8 @@ final class Account {
             if (!option.equals("relay")&&!option.equals("trace")) cfg.commit();
             result.put("message","已保存，重连后生效");
         } else if (!op.equals("preferences")) throw new IllegalArgumentException();
-        return result.put("readOnly",policy.features.disableUpdateSettings)
-            .put("pskManaged",policy.mdm.preSharedKey).put("preferences",new JSONObject()
+        return result.put("readOnly",policy.features.disableUpdateSettings).put("locked",locked)
+            .put("preferences",new JSONObject()
             .put("hasPsk",cfg.hasPreSharedKey()).put("firewall",cfg.getDisableFirewall())
             .put("relay",prefs.isConnectionForceRelayed()).put("trace",prefs.isTraceLogEnabled())
             .put("rosen",cfg.getRosenpassEnabled()).put("permissive",cfg.getRosenpassPermissive())

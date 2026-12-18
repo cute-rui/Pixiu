@@ -113,6 +113,12 @@ def check_existing_accounts():
     find("Rosenpass 加密")
     find("停用内网 DNS")
     Path("native-android-preferences.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    ui = screen()
+    for label in ("Rosenpass 加密", "停用内网 DNS"):
+        rows = [node for node in ui.iter("node") if node.get("content-desc") == label]
+        if not any("已开启" in (child.get("text"), child.get("content-desc"))
+                   for row in rows for child in row.iter("node")):
+            raise RuntimeError(f"Saved preference did not appear enabled: {label}")
     find("设置", True)
     find("网络账户", True)
     find("Personal", True)

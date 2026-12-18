@@ -247,6 +247,7 @@ pub fn page(s: State, p: Page) -> AnyElement {
                     return view().into_element();
                 }
                 let read_only = data["readOnly"] == true || !PHONE;
+                let locked = &data["locked"];
                 card()
                     .children(
                         [
@@ -271,38 +272,34 @@ pub fn page(s: State, p: Page) -> AnyElement {
                         .into_iter()
                         .filter_map(|(key, label)| {
                             let on = prefs[key].as_bool()?;
-                            if read_only {
+                            let state = if on { "已开启" } else { "未开启" };
+                            if read_only || locked[key] == true {
                                 return Some(
-                                    view()
-                                        .child(setting_status(
-                                            label,
-                                            if on { "已开启" } else { "未开启" },
-                                        ))
-                                        .child(line()),
+                                    view().child(setting_status(label, state)).child(line()),
                                 );
                             }
                             Some(
                                 view()
-                                    .child(row(
-                                        "settings",
-                                        label,
-                                        if on { "已开启" } else { "未开启" },
-                                        switch(on),
-                                        move || s.call("toggle", key),
-                                    ))
+                                    .child(row("settings", label, state, switch(on), move || {
+                                        s.call("toggle", key)
+                                    }))
                                     .child(line()),
                             )
                         })
                         .collect::<Vec<_>>(),
                     )
-                    .child((cfg!(target_os = "ios") && !read_only).then(|| {
-                        view()
-                            .child(link(s, Demand, "按需规则", "Wi-Fi 与蜂窝网络"))
-                            .child(line())
-                    }))
+                    .child(
+                        (cfg!(target_os = "ios") && !read_only && locked["onDemand"] != true).then(
+                            || {
+                                view()
+                                    .child(link(s, Demand, "按需规则", "Wi-Fi 与蜂窝网络"))
+                                    .child(line())
+                            },
+                        ),
+                    )
                     .child(prefs["hasPsk"].as_bool().map(|set| {
                         let state = if set { "已配置" } else { "未配置" };
-                        if read_only || data["pskManaged"] == true {
+                        if read_only || locked["psk"] == true {
                             setting_status("预共享密钥", state)
                         } else {
                             link(s, Secret, "预共享密钥", state)
@@ -336,6 +333,7 @@ fn setting_status(label: &str, value: &str) -> AnyElement {
         .items_center()
         .gap_2()
         .p_4()
+        .child(PHONE.then(|| icon("lock", MUTED, 16.)))
         .child(view().flex_1().child(title(label.to_owned())))
         .child(note(value.to_owned()))
         .into_element()
@@ -858,7 +856,7 @@ mod tests {
         app.wait_for("暂时无法读取管理服务器").unwrap();
         assert_eq!(app.screen().count("role:button[登录]").unwrap(), 0);
         app.press("role:button[加载账户]").unwrap();
-        app.wait_for("https://work.example.org:8443").unwrap();
+        app.wait_for("text:https://work.example.org:8443").unwrap();
         app.wait_for("此地址由管理员管理。").unwrap();
         assert_eq!(app.screen().count("role:button[登录]").unwrap(), 0);
     }

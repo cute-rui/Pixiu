@@ -146,6 +146,10 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             case "toggle","preferences","psk","demand-wifi","demand-cell","demand-add","demand-drop":
                 guard !vm.mdmRestrictions.mdm.hidesAdvancedView,
                       op == "preferences" || !vm.mdmRestrictions.features.disableUpdateSettings else {reply(nil);return}
+                let mdm = vm.mdmRestrictions.mdm
+                let locked = ["psk":mdm.preSharedKey, "rosen":mdm.rosenpassEnabled,
+                              "permissive":mdm.rosenpassPermissive, "jobs":mdm.remoteJobsAllowed,
+                              "onDemand":mdm.disableAutoConnect]
                 if op == "preferences" { vm.loadPreSharedKey() }
                 if op.hasPrefix("demand-") {
                     guard !vm.mdmRestrictions.mdm.disableAutoConnect else {reply(nil);return}
@@ -169,6 +173,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     if arg.isEmpty {vm.removePreSharedKey()} else {vm.updatePreSharedKey()}
                 }
                 if op=="toggle" {
+                    guard locked[arg] != true else {reply(nil);return}
                     switch arg {
                     case "relay": vm.setForcedRelayConnection(isEnabled:!vm.getForcedRelayConnectionEnabled())
                     case "trace": vm.traceLogsEnabled.toggle()
@@ -187,7 +192,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     }
                 }
                 reply(["readOnly":vm.mdmRestrictions.features.disableUpdateSettings,
-                    "pskManaged":vm.mdmRestrictions.mdm.preSharedKey,
+                    "locked":locked,
                     "preferences":["hasPsk":vm.presharedKeySecure,"relay":vm.getForcedRelayConnectionEnabled(), "trace":vm.traceLogsEnabled,
                     "rosen":vm.getRosenpassEnabled(), "permissive":vm.getRosenpassPermissive(), "ipv6":vm.disableIPv6,
                     "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()],
