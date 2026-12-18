@@ -25,6 +25,9 @@ jobs:
       - name: bridge
         working-directory: bridge
         run: go test ./...
+      - name: Mobile exit and DNS policy with pinned Mihomo
+        working-directory: bridge
+        run: go test -count=1 ../native/mobile/control.go ../native/mobile/control_test.go
       - name: tun divert
         working-directory: netbird
         env:

@@ -39,6 +39,8 @@ fn rejects_an_invalid_proxy_before_contacting_the_daemon() {
     app.press("role:button[出口]").unwrap();
     app.wait_for("添加节点").unwrap();
     app.press("role:button[添加节点]").unwrap();
+    app.wait_for("role:button[仅使用 IPv4]").unwrap();
+    app.press("role:button[仅使用 IPv4]").unwrap();
     app.wait_for("保存节点").unwrap();
     app.press("role:button[保存节点]").unwrap();
     app.wait_for("节点名称无效").unwrap();

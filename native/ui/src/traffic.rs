@@ -202,7 +202,7 @@ fn mihomo_nodes(s: State) -> AnyElement {
                     .child(empty(
                         "nodes",
                         "还没有节点",
-                        "添加 Shadowsocks、SOCKS5 或 HTTP 节点。",
+                        "支持 SS、SOCKS5 和 HTTP。",
                     ))
                     .child(
                         view()
@@ -229,8 +229,13 @@ fn mihomo_nodes(s: State) -> AnyElement {
                                 let active = name == selected;
                                 let edit = name.clone();
                                 let desc = format!(
-                                    "{}   ·   {}:{}",
+                                    "{}{}   ·   {}:{}",
                                     shown(&n["type"]).to_uppercase(),
+                                    if n["ipv4Only"] == true {
+                                        " · IPv4"
+                                    } else {
+                                        ""
+                                    },
                                     shown(&n["server"]),
                                     shown(&n["port"])
                                 );
@@ -294,6 +299,7 @@ fn node_form(s: State, existing: String) -> AnyElement {
         String::new()
     };
     let edit = !existing.is_empty();
+    let ipv4 = signal(val("ip-version") == "ipv4");
     let kind = signal(if edit { val("type") } else { "ss".into() });
     let name = signal(existing.clone());
     let addr = signal(addr);
@@ -353,6 +359,19 @@ fn node_form(s: State, existing: String) -> AnyElement {
                     },
                     true,
                 ))
+                .child(dynamic(move || {
+                    row(
+                        "world",
+                        "仅使用 IPv4",
+                        if PHONE {
+                            "此出口不解析或转发公网 IPv6"
+                        } else {
+                            "使用 IPv4 连接代理服务器"
+                        },
+                        switch(ipv4.get()),
+                        move || ipv4.update(|on| *on = !*on),
+                    )
+                }))
                 .child(action("保存节点", true, move || {
                     let k = kind.get_untracked();
                     let account = if k == "ss" {
@@ -376,7 +395,8 @@ fn node_form(s: State, existing: String) -> AnyElement {
                                 &account,
                                 &pass.get_untracked(),
                             )
-                        }
+                        }?;
+                        p.set_node_ipv4(name.get_untracked().trim(), ipv4.get_untracked())
                     })
                 })),
         )

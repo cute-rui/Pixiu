@@ -5,8 +5,13 @@ package NetBirdSDK
 import "github.com/netbirdio/netbird/client/pixiu"
 
 // PixiuApplyProfile accepts the same in-memory profile as Android.
-func (c *Client) PixiuApplyProfile(yaml string) (string, error) {
-	return pixiu.ApplyProfile([]byte(yaml))
+func (c *Client) PixiuApplyProfile(request string) (string, error) {
+	profile, settings, err := prepareExit(request)
+	if err != nil {
+		return "", err
+	}
+	_, err = pixiu.ApplyProfile([]byte(profile))
+	return settings, err
 }
 
 // PixiuNativeControl routes the shared operations through the existing client.

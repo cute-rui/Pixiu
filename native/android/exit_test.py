@@ -25,7 +25,10 @@ def setup():
                              "Fragment":url.fragment,"ForceQuery":False,"OmitHost":False}}
     (root/"netbird.cfg").write_text(json.dumps(config))
     prefs=ET.Element("map")
-    ET.SubElement(prefs,"string",name="profile").text=(root/"sjc-profile.yaml").read_text()
+    profile=(root/"sjc-profile.yaml").read_text()
+    if "    type: ss" not in profile:
+        raise RuntimeError("Missing Shadowsocks test profile")
+    ET.SubElement(prefs,"string",name="profile").text=profile.replace("    type: ss","    type: ss\n    ip-version: ipv4",1)
     ET.ElementTree(prefs).write(root/"pixiu.native.xml", encoding="utf-8", xml_declaration=True)
     adb("install","signed/pixiu-android-x86_64.apk")
     uid=adb("shell","stat","-c","%u",data).decode().strip()

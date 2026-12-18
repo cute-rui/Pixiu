@@ -222,7 +222,7 @@ impl Profile {
 
     pub fn nodes(&self) -> Json {
         Json::Array(self.0["proxies"].as_sequence().into_iter().flatten()
-            .map(|n| json!({"name":n["name"],"type":n["type"],"server":n["server"],"port":n["port"]})).collect())
+            .map(|n| json!({"name":n["name"],"type":n["type"],"server":n["server"],"port":n["port"],"ipv4Only":n["ip-version"].as_str() == Some("ipv4")})).collect())
     }
 
     pub fn selector(&self) -> Option<&str> {
@@ -358,6 +358,28 @@ impl Profile {
         }
         Ok(())
     }
+    pub fn set_node_ipv4(&mut self, name: &str, enabled: bool) -> Result<()> {
+        let node = self.0["proxies"]
+            .as_sequence_mut()
+            .context("没有节点")?
+            .iter_mut()
+            .find(|n| n["name"].as_str() == Some(name))
+            .context("找不到节点")?;
+        if enabled {
+            let host = node["server"].as_str().context("缺少服务器地址")?;
+            ensure!(
+                !matches!(host.parse::<IpAddr>(), Ok(IpAddr::V6(_))),
+                "仅 IPv4 节点需要 IPv4 地址或域名"
+            );
+            node["ip-version"] = "ipv4".into();
+        } else if node["ip-version"].as_str() == Some("ipv4") {
+            node.as_mapping_mut()
+                .unwrap()
+                .remove(Value::from("ip-version"));
+        }
+        Ok(())
+    }
+
     pub fn drop_node(&mut self, name: &str) -> Result<()> {
         let mut edited = self.clone();
         let nodes = edited.0["proxies"].as_sequence_mut().context("没有节点")?;
@@ -534,6 +556,21 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ipv4_is_a_node_setting_not_a_global_profile_edit() {
+        let mut profile = Profile::parse("ipv6: true\nproxies: [{name: A, type: http, server: localhost, port: 8080, ip-version: ipv6-prefer}, {name: B, type: socks5, server: 192.0.2.7, port: 1080}]").unwrap();
+        profile.set_node_ipv4("A", false).unwrap();
+        profile.set_node_ipv4("B", true).unwrap();
+        assert_eq!(profile.nodes()[1]["ipv4Only"], true);
+        assert_eq!(profile.0["ipv6"].as_bool(), Some(true));
+        assert_eq!(
+            profile.0["proxies"][0]["ip-version"].as_str(),
+            Some("ipv6-prefer")
+        );
+        profile.set_node_ipv4("B", false).unwrap();
+        assert!(profile.0["proxies"][1]["ip-version"].is_null());
+    }
+
     #[test]
     fn overlay_dns_does_not_replace_subscription_policy() {
         let mut p = Profile::parse(DEFAULT).unwrap();

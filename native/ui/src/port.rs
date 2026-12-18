@@ -441,19 +441,10 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     }
     #[cfg(target_os = "ios")]
     if matches!(op, "apply" | "select") {
-        let p = Profile::parse(result["profile"].as_str().unwrap_or(pixiu_core::DEFAULT))
+        let opts = result["options"].as_str().ok_or("无法读取出口设置")?;
+        host_call("pixiu", json!({"op":"settings","arg":opts}))
+            .await
             .map_err(|e| e.to_string())?;
-        let node = result["selected"].as_str().unwrap_or("");
-        let mode = p.0["mode"].as_str().unwrap_or("rule");
-        let level = p.0["log-level"].as_str().unwrap_or("info");
-        if mode != "global" || !node.is_empty() {
-            let opts = json!({"Mode":mode,"Level":level,"Node":node});
-            host_call("pixiu", json!({"op":"settings","arg":opts.to_string()}))
-                .await
-                .map_err(|e| e.to_string())?;
-        } else {
-            result["message"] = "已保存，请先选择出口".into();
-        }
     }
     Ok(result)
 }

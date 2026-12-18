@@ -9,12 +9,90 @@ import (
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	bridge "github.com/pixiu/mihomo-bridge"
 	"gopkg.in/yaml.v3"
 )
+
+type exitSettings struct {
+	Mode, Level, Node string
+	IPv4Only          bool
+}
+
+// Only modify the in-memory copy. The next selection starts from the original
+// subscription, even after a process restart. The node's server being an IPv4
+// literal alone says nothing about its ability to reach IPv6 destinations.
+func prepareExit(arg string) (string, string, error) {
+	var request struct{ Profile, Node string }
+	if err := json.Unmarshal([]byte(arg), &request); err != nil {
+		return "", "", err
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(request.Profile), &doc); err != nil {
+		return "", "", err
+	}
+	opts := exitSettings{Mode: "rule", Level: "info", Node: request.Node, IPv4Only: doc["ipv6"] == false}
+	if mode, ok := doc["mode"].(string); ok {
+		opts.Mode = mode
+	}
+	if level, ok := doc["log-level"].(string); ok {
+		opts.Level = level
+	}
+	nodes, _ := doc["proxies"].([]any)
+	for _, item := range nodes {
+		node, _ := item.(map[string]any)
+		if node["name"] == opts.Node && node["ip-version"] == "ipv4" {
+			opts.IPv4Only = true
+		}
+	}
+	if opts.IPv4Only {
+		// Normalize bare feeds first: their generated select group and MATCH
+		// rule must exist before prepending the IPv6 guard.
+		rt, err := bridge.ParseSubscription([]byte(request.Profile))
+		if err != nil {
+			return "", "", err
+		}
+		doc = nil
+		if err := yaml.Unmarshal(rt.YAML, &doc); err != nil {
+			return "", "", err
+		}
+		doc["ipv6"] = false
+		dns, _ := doc["dns"].(map[string]any)
+		if dns == nil {
+			dns = make(map[string]any)
+		}
+		dns["ipv6"] = false
+		doc["dns"] = dns
+		// AAAA suppression cannot cover cached or literal addresses. Reject
+		// these before GeoIP or a DIRECT dial. NetBird traffic has already
+		// been separated by the tunnel filter. Keep the IPv6 VPN route.
+		rules, _ := doc["rules"].([]any)
+		switch opts.Mode {
+		case "direct":
+			rules = []any{"MATCH,DIRECT"}
+		case "global":
+			rules = []any{"MATCH,GLOBAL"}
+		}
+		doc["rules"] = append([]any{"IP-CIDR6,::/0,REJECT,no-resolve"}, rules...)
+		body, err := yaml.Marshal(doc)
+		if err != nil {
+			return "", "", err
+		}
+		request.Profile = string(body)
+	}
+	settings, err := json.Marshal(opts)
+	return request.Profile, string(settings), err
+}
 
 // PixiuControl runs inside the VPN process on both platforms.
 func PixiuControl(op, arg string) (string, error) {
 	switch op {
+	case "prepare":
+		profile, settings, err := prepareExit(arg)
+		if err != nil {
+			return "", err
+		}
+		buf, err := json.Marshal(map[string]string{"profile": profile, "settings": settings})
+		return string(buf), err
 	case "connections":
 		buf, err := json.Marshal(statistic.DefaultManager.Snapshot())
 		return string(buf), err
@@ -24,21 +102,9 @@ func PixiuControl(op, arg string) (string, error) {
 		}
 		return "", errors.New("connection ended")
 	case "settings":
-		var opts struct{ Mode, Level, Node, Profile string }
+		var opts exitSettings
 		if err := json.Unmarshal([]byte(arg), &opts); err != nil {
 			return "", err
-		}
-		// The Android VPN can reconnect without a Rust view. Restore mode and
-		// logging from the same saved profile, including pre-upgrade profiles.
-		if opts.Profile != "" {
-			config := struct {
-				Mode  string `yaml:"mode"`
-				Level string `yaml:"log-level"`
-			}{Mode: "rule", Level: "info"}
-			if err := yaml.Unmarshal([]byte(opts.Profile), &config); err != nil {
-				return "", err
-			}
-			opts.Mode, opts.Level = config.Mode, config.Level
 		}
 		mode, validMode := tunnel.ModeMapping[opts.Mode]
 		level, validLevel := log.LogLevelMapping[opts.Level]
@@ -57,6 +123,11 @@ func PixiuControl(op, arg string) (string, error) {
 			if err := group.Set(opts.Node); err != nil {
 				return "", err
 			}
+		}
+		// Global and direct normally bypass rules. In IPv4-only mode
+		// prepareExit supplies the corresponding catch-all after the guard.
+		if opts.IPv4Only {
+			mode = tunnel.Rule
 		}
 		log.SetLevel(level)
 		tunnel.SetMode(mode)

@@ -230,26 +230,28 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     reply(["message":"已保存，请点选出口","selected":""])
                 } catch {reply(nil)}
             case "apply":
-                vpn.sendPixiu("PixiuApply:" + arg) { answer in
-                    guard answer != nil else {reply(nil);return}
+                guard let data = try? JSONEncoder().encode(["Profile":arg, "Node":selected]) else {reply(nil);return}
+                vpn.sendPixiu("PixiuApply:" + String(decoding:data,as:UTF8.self)) { options in
+                    guard let options else {reply(nil);return}
                     DispatchQueue.main.async {
                         do {
                             try FileManager.default.createDirectory(at:self.file.deletingLastPathComponent(),withIntermediateDirectories:true)
                             try Data(arg.utf8).write(to:self.file,options:[.atomic,.completeFileProtection])
-                            reply(["message":"配置已应用","selected":self.selected])
+                            reply(["message":"配置已应用","selected":self.selected,"options":options])
                         } catch {reply(nil)}
                     }
                 }
             case "select":
                 let profile = yaml
-                vpn.sendPixiu("PixiuApply:" + profile) { answer in
-                    guard answer != nil else {reply(nil);return}
+                guard let data = try? JSONEncoder().encode(["Profile":profile, "Node":arg]) else {reply(nil);return}
+                vpn.sendPixiu("PixiuApply:" + String(decoding:data,as:UTF8.self)) { options in
+                    guard let options else {reply(nil);return}
                     DispatchQueue.main.async {
                         vpn.sendPixiu("PixiuNativeSelect:" + arg){ answer in
                             guard answer == "ok" else {reply(nil);return}
                             DispatchQueue.main.async {
                                 self.selected=arg
-                                reply(["selected":arg,"profile":profile,"message":"已选用出口"])
+                                reply(["selected":arg,"profile":profile,"options":options,"message":"已选用出口"])
                             }
                         }
                     }

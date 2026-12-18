@@ -117,11 +117,11 @@ public final class PixiuVpn extends VPNService {
             if (name.isEmpty() || yaml.isEmpty()) throw new IllegalArgumentException();
             var list = routes();
             try {
-                pixiuApplyProfile(yaml);
+                String options = loadProfile(yaml, name);
                 dropOtherExits(list, null);
                 // Also rebuild the TUN and packet listener for the same node on a new tunnel.
                 pixiuSelectNode(name);
-                settings(yaml, name);
+                Android.pixiuControl("settings", options);
                 return yaml;
             } catch (Exception failure) {
                 pixiuClearNode();
@@ -130,13 +130,15 @@ public final class PixiuVpn extends VPNService {
             }
         }
 
-        private void settings(String yaml, String name) throws Exception {
-            Android.pixiuControl("settings",new JSONObject().put("Profile",yaml).put("Node",name).toString());
+        private String loadProfile(String yaml, String name) throws Exception {
+            var request = new JSONObject().put("Profile",yaml).put("Node",name);
+            var runtime = new JSONObject(Android.pixiuControl("prepare",request.toString()));
+            pixiuApplyProfile(runtime.getString("profile"));
+            return runtime.getString("settings");
         }
 
         synchronized void apply(String yaml) throws Exception {
-            pixiuApplyProfile(yaml);
-            settings(yaml,active);
+            Android.pixiuControl("settings", loadProfile(yaml, active));
         }
 
         synchronized String select(String name) throws Exception {
