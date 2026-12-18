@@ -1,12 +1,10 @@
 package io.netbird.client;
 
 import android.content.Context;
-import android.content.Intent;
 import io.netbird.client.tool.*;
 import io.netbird.gomobile.android.ErrListener;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.util.LinkedHashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -23,7 +21,10 @@ final class Account {
                 case "add-profile": profiles.addProfile(arg); break;
                 case "switch-profile": profiles.switchProfile(arg); break;
                 case "logout-profile": profiles.logoutProfile(arg); break;
-                case "remove-profile": profiles.removeProfile(arg); break;
+                case "remove-profile":
+                    profiles.removeProfile(arg);
+                    AppRouting.forget(context, arg);
+                    break;
                 case "rename-profile":
                     JSONArray values=new JSONArray(arg);
                     profiles.renameProfile(values.getString(0),values.getString(1));
@@ -38,27 +39,7 @@ final class Account {
         }
         if(op.startsWith("apps")) {
             if (policy.features.disableUpdateSettings || policy.mdm.managesSplitTunnel()) throw new SecurityException();
-            var store=new SplitTunnelStore(context);
-            var config=store.load();
-            var mode=config.getMode();
-            var excluded=new LinkedHashSet<>(config.getExcluded());
-            var included=new LinkedHashSet<>(config.getIncluded());
-            if (op.equals("apps-mode")) mode=SplitTunnelConfig.Mode.valueOf(arg);
-            var current=mode==SplitTunnelConfig.Mode.INCLUDE?included:excluded;
-            if(op.equals("apps-toggle")&&!current.remove(arg)) current.add(arg);
-            if(!op.equals("apps")) {
-                store.save(new SplitTunnelConfig(mode,excluded,included));
-                if(service!=null) service.applySplitTunneling();
-            }
-            var packages=context.getPackageManager();
-            var items=new JSONArray();
-            var seen=new java.util.HashSet<String>();
-            for(var a:packages.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)){
-                String name=a.activityInfo.packageName;
-                if(name.equals(context.getPackageName())||!seen.add(name)||SplitTunnelConfig.ALWAYS_EXCLUDED.contains(name)) continue;
-                items.put(new JSONObject().put("name",a.loadLabel(packages).toString()).put("id",name).put("selected",current.contains(name)));
-            }
-            return result.put("apps",items).put("mode",mode.name());
+            return AppRouting.request(context, service, profiles.getActiveProfile().getID(), op, arg);
         }
         String path=profiles.getActiveConfigPath();
         var cfg=MDMBridge.openPreferences(context,path);

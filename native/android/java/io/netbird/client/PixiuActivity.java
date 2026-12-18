@@ -125,6 +125,7 @@ public final class PixiuActivity extends Activity {
     }
     private void startVpn() {
         startForegroundService(new Intent(this,VPNService.class).setAction(VPNService.INTENT_ACTION_START));
+        state="连接中";
         vpn.runEngine(login,false);
     }
     private void connect() {
@@ -143,7 +144,7 @@ public final class PixiuActivity extends Activity {
         String op=(String)args.get("op"),arg=(String)args.get("arg");
         if ("up".equals(op)||"down".equals(op)||"extend".equals(op)) {
             if (vpn==null) {reply.reject("服务正在启动，请稍后再试");return;}
-            if ("down".equals(op)) vpn.stopEngine();
+            if ("down".equals(op)) {state="断开中"; vpn.stopEngine();}
             else if ("extend".equals(op)) extend();
             else if (WifiBlacklist.listed(this)) {
                 new AlertDialog.Builder(this).setMessage(WifiBlacklist.warning(WifiBlacklist.currentSsid(this)))
@@ -155,6 +156,7 @@ public final class PixiuActivity extends Activity {
             requestPermissions(new String[]{"android.permission.ACCESS_COARSE_LOCATION","android.permission.ACCESS_FINE_LOCATION"},22);
         worker.execute(() -> {
             try { reply.resolve(request(op,arg)); }
+            catch(AppRouting.InvalidScene e) {reply.reject(e.getMessage());}
             catch(SecurityException e) {reply.reject("此功能由设备管理策略限制");}
             catch(Exception e) {reply.reject("操作未完成，请检查网络、VPN 和配置");}
         });

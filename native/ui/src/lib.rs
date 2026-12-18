@@ -24,7 +24,10 @@ fn mobile_root() -> nsh_core::element::Root {
 
 #[test]
 fn mobile_host_has_only_the_pixiu_handler() {
-    assert_eq!(mobile_root().capabilities_ref().unwrap().host, ["pixiu"]);
+    let root = mobile_root();
+    let access = root.capabilities_ref().unwrap();
+    assert_eq!(access.host, ["pixiu"]);
+    assert!(access.clipboard);
 }
 
 #[native_module("pixiu/native")]
@@ -32,6 +35,7 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
+mod apps;
 mod art;
 mod controls;
 mod dashboard;
@@ -69,6 +73,7 @@ pub fn App() -> impl IntoElement {
 
 fn shell() -> impl IntoElement {
     let s = State::new();
+    provide_context(s);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     tray::install(s);
     on_back_press(move || s.back());
@@ -257,11 +262,30 @@ fn header(s: State) -> AnyElement {
             .flex_1()
             .number_of_lines(1),
         )
-        .child(
-            text(move || if s.busy.get() { "处理中…" } else { "" })
-                .text_color(rgb(MUTED))
-                .text_size(px(12.)),
-        )
+        .child(dynamic(move || {
+            s.pending.get().map(|op| {
+                let label = match op {
+                    "up" => "正在连接",
+                    "down" => "正在断开",
+                    "start" | "service" => "正在启动",
+                    "stop" => "正在停止",
+                    "apply" | "apps-toggle" | "apps-mode" => "正在应用",
+                    "subscribe" => "正在导入",
+                    "select" | "switch-profile" | "apps-use" => "正在切换",
+                    "copy-logs" => "正在复制",
+                    "apps" => "读取应用",
+                    "status" | "load" | "logs" | "connections" | "routes" | "profiles"
+                    | "preferences" => "正在加载",
+                    _ => "处理中",
+                };
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(spinner(TEAL))
+                    .child(text(label).text_size(px(12.)).text_color(rgb(TEAL)))
+            })
+        }))
         .child(dynamic(move || {
             (s.page.get() == Home)
                 .then(|| glyph("activity", "流量详情", move || s.open(Activity)))

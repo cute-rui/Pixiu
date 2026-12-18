@@ -17,6 +17,8 @@ pub fn icon(key: &str, color: u32, size: f32) -> AnyElement {
         "settings" => {
             "M3 7H8M14 7H21M3 17H12M18 17H21M8 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"
         }
+        "spinner" => "M21 12a9 9 0 1 1-9-9",
+        "trash" => "M3 6H21M6 6L7 21H17L18 6M9 6V3H15V6M10 10V17M14 10V17",
         "power" => "M12 2V12M6.7 5a9 9 0 1 0 10.6 0",
         "refresh" => "M21 4V10H15M3 20V14H9M20 9A8.5 8.5 0 0 0 4 8M4 15a8.5 8.5 0 0 0 16 1",
         "lock" => "M12 2L21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12L11 15L16 9",

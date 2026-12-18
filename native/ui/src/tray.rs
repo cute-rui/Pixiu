@@ -35,7 +35,7 @@ pub(super) fn install(s: State) {
     let window = current_window();
     effect(move || {
         let window = window.clone();
-        let busy = s.busy.get();
+        let busy = s.pending.get().is_some();
         let action = move |label, op| {
             MenuItem::new(label)
                 .disabled(busy)

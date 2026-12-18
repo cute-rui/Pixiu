@@ -26,6 +26,7 @@ pub enum Page {
     Demand,
     Wifi,
     Apps,
+    SaveScene,
     Diagnostics,
     Saved,
     SaveAs,
@@ -67,6 +68,7 @@ impl Page {
             Preferences => ("连接偏好", "settings"),
             Wifi => ("Wi-Fi 限制", "wifi"),
             Apps => ("应用分流", "computer"),
+            SaveScene => ("保存情景", "folder"),
             Diagnostics => ("诊断", "activity"),
             Saved => ("本地配置", "folder"),
             SaveAs => ("另存配置", "plus"),
@@ -80,7 +82,9 @@ impl Page {
             Home => Home,
             Devices | Ssh(_) | Peer(_) | Routes => Devices,
             Nodes | Import | AddNode(_) | Saved | SaveAs => Nodes,
-            Policy | Dns | NewRule | Editor(_) | Advanced | Apps | Providers(_) => Policy,
+            Policy | Dns | NewRule | Editor(_) | Advanced | Apps | SaveScene | Providers(_) => {
+                Policy
+            }
             Activity | Logs if side => self.clone(),
             _ => Settings,
         }
@@ -94,7 +98,7 @@ pub struct State {
     owner: Owner,
     pub page: Signal<Page>,
     pub stack: Signal<Vec<Page>>,
-    pub busy: Signal<bool>,
+    pub pending: Signal<Option<&'static str>>,
     pub message: Signal<String>,
     pub error: Signal<bool>,
     pub status: Signal<Value>,
@@ -106,7 +110,7 @@ pub struct State {
     pub data: Signal<Value>,
     pub traffic: Signal<Value>,
     pub query: Signal<String>,
-    serial: Signal<u64>,
+    pub serial: Signal<u64>,
 }
 impl State {
     pub fn new() -> Self {
@@ -114,7 +118,7 @@ impl State {
             owner: Owner::current(),
             page: signal(Home),
             stack: signal(vec![]),
-            busy: signal(false),
+            pending: signal(None),
             message: signal(String::new()),
             error: signal(false),
             status: signal(Value::Null),
@@ -221,19 +225,45 @@ impl State {
         self.request(op, arg, true)
     }
     fn request(self, op: &'static str, arg: &str, leave: bool) {
-        if self.busy.get_untracked() {
-            return;
+        // A slow status read can be superseded by a user action. Never run
+        // two mutations at once or let an older read clear a newer spinner.
+        if let Some(op) = self.pending.get_untracked() {
+            if !matches!(
+                op,
+                "status"
+                    | "logs"
+                    | "connections"
+                    | "routes"
+                    | "profiles"
+                    | "list-profiles"
+                    | "preferences"
+            ) {
+                return;
+            }
         }
-        self.busy.set(true);
+        self.pending.set(Some(op));
         let from = self.page.get_untracked();
         let arg = arg.to_owned();
         self.error.set(false);
         self.message.set(String::new());
         self.serial.update(|x| *x += 1);
+        let ticket = self.serial.get_untracked();
         self.owner.run(|| {
             spawn(async move {
-                let result = port::execute(op, &arg).await;
-                self.busy.set(false);
+                let result = if op == "copy-logs" {
+                    match set_clipboard_text(arg).await {
+                        ClipboardWrite::Failed => Err("无法写入剪贴板，请重试".to_owned()),
+                        ClipboardWrite::Written | ClipboardWrite::Requested => {
+                            Ok(json!({"message":"已复制日志"}))
+                        }
+                    }
+                } else {
+                    port::execute(op, &arg).await
+                };
+                if ticket != self.serial.get_untracked() {
+                    return;
+                }
+                self.pending.set(None);
                 let moved = self.page.get_untracked() != from;
                 if moved {
                     self.refresh();
@@ -307,16 +337,17 @@ impl State {
             if let Some(out) = v["output"].as_str() {
                 self.output.set(out.into());
             }
-            if [
-                "profiles",
-                "apps",
-                "preferences",
-                "routes",
-                "saved",
-                "records",
-            ]
-            .iter()
-            .any(|k| v.get(*k).is_some())
+            if let Some(filter) = v.get("appFilter") {
+                self.data.update(|data| {
+                    data["appFilter"] = filter.clone();
+                    if let Some(apps) = v.get("apps") {
+                        data["apps"] = apps.clone();
+                    }
+                });
+            }
+            if ["profiles", "preferences", "routes", "saved", "records"]
+                .iter()
+                .any(|k| v.get(*k).is_some())
             {
                 self.data.set(v.clone());
             }
@@ -328,7 +359,7 @@ impl State {
             loop {
                 timer(Duration::from_secs(4)).await;
                 let page = self.page.get_untracked();
-                if self.busy.get_untracked() {
+                if self.pending.get_untracked().is_some() {
                     continue;
                 }
                 let op = match page {

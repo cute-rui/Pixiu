@@ -9,9 +9,11 @@
 3. 在“内网”查看设备详情和选择路由。Android 的设备详情可打开 SSH 终端。首次连接普通 SSH 服务器时，请与管理员核对指纹。离开终端会关闭连接。
 4. 在“出口”导入受信任的订阅、粘贴 YAML 或添加 SS、SOCKS5、HTTP 节点。手机上请先连接内网再点选出口。保存配置后可随时在列表中换节点。
 5. 在“分流”选择规则、全局或直连。可点选 DNS 解析器、添加域名或网段规则，或在“高级配置”维护规则集、代理组、嗅探、hosts 和 YAML。快捷规则优先于已有的宽泛规则。
-6. 在“设置 → 活动连接”按目标查找并关闭连接。在“运行日志”选择日志等级和搜索事件。桌面版侧栏可直接打开这两页。退出桌面窗口会保留已启动的后台服务。
+6. 在“设置 → 活动连接”按目标查找并关闭连接。在“运行日志”选择日志等级和搜索事件。“复制日志”会按时间顺序复制所有匹配记录，包括超出显示上限的记录。分享前请检查日志中的地址和设备信息。桌面版侧栏可直接打开这两页。退出桌面窗口会保留已启动的后台服务。
 
-Android 支持应用分流和快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需连接规则。“Wi-Fi 限制”记录需确认的网络，识别 SSID 可能需要系统定位权限。设备管理策略可能锁定部分操作。
+Android 在“分流 → 应用分流”按名称或包名搜索应用，图标从系统读取。选择“排除”或“仅包含”并勾选应用后，点“保存当前”命名情景。点选情景可恢复模式和应用清单。情景仅保存在本机当前账户下，删除情景不会改变当前分流。清单为空时 VPN 仍接管全部应用。
+
+Android 支持 VPN 快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需连接规则。“Wi-Fi 限制”记录需确认的网络，识别 SSID 可能需要系统定位权限。设备管理策略可能锁定部分操作。
 
 ## 配置
 
@@ -52,5 +54,5 @@ The Wi-Fi guard requires an explicit `--yes` on a blocked network. The `cron` co
 1. Update the stock NetBird and Mihomo versions and SHA-256 digests in `package.py`. Only the executable members are copied. Refresh the corresponding license text, version expectation in `cli/smoke.sh`, and the mobile Mihomo module pin as needed.
 2. Update NSH crate versions together with the exact Android Java revision in the workflow. Review the generated dependency lock before enabling locked builds for a new dependency set.
 3. Mobile still depends on the existing Pixiu diversion and subscription APIs in this repository. Pristine upstream NetBird alone lacks this traffic path. Both SDK scripts add small control files to a disposable source copy. Android replaces the application source sets and reuses the service module. iOS stages a separate project with an explicit source list and a guarded provider-message insertion. The build fails if the dispatch anchor changes. Avoid editing vendored trees as part of an interface update.
-4. Review the native workflow's screenshots, package audit and test logs. To run the credentialed exit test, choose the same branch in Actions → android-ss after the signed packages are available. This test and netbird-peer share a concurrency group. The CI device credentials stay in the disposable runner and emulator.
+4. Review the native workflow's screenshots, package audit and test logs. To run the credentialed exit test, choose main in Actions → android-ss after the signed packages are available. This test and netbird-peer share a concurrency group. The CI device credentials stay in the disposable runner and emulator.
 5. Test VPN entitlements, login, reconnect, managed settings and background operation on provisioned hardware before distributing a store build. The CI simulator launch only verifies the Swift and Rust host connection.

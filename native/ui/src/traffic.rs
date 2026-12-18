@@ -345,9 +345,12 @@ fn policy(s: State) -> AnyElement {
                     link(s, Dns, "DNS 解析", value)
                 }))
                 .child(ANDROID.then(|| {
-                    view()
-                        .child(line())
-                        .child(link(s, Apps, "应用分流", "选择哪些应用经过 VPN"))
+                    view().child(line()).child(link(
+                        s,
+                        Apps,
+                        "应用分流",
+                        "按应用选择 VPN，快速切换情景",
+                    ))
                 }))
                 .child((!PHONE).then(|| {
                     view().child(line()).child(dynamic(move || {

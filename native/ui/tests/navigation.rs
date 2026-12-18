@@ -13,7 +13,7 @@ fn open_control_surfaces() {
     ] {
         app.press(&format!("role:button[{button}]")).unwrap();
         app.wait_for(title).unwrap();
-        app.wait_for_gone("处理中…", std::time::Duration::from_secs(4))
+        app.wait_for_gone("正在加载", std::time::Duration::from_secs(4))
             .unwrap();
     }
 }

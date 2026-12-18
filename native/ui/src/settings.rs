@@ -214,7 +214,8 @@ pub fn page(s: State, p: Page) -> AnyElement {
             .child(note("部分选项由管理员控制。更改后请重新连接。"))
             .into_element(),
         Demand => demand(s),
-        Apps => apps(s),
+        Apps => apps::list(s),
+        SaveScene => apps::save(s),
         Wifi => wifi(s),
         Activity => activity(s),
         Logs => logs(s),
@@ -228,6 +229,7 @@ pub fn page(s: State, p: Page) -> AnyElement {
 
 fn confirm(s: State, op: &'static str, arg: String) -> AnyElement {
     let message = match op {
+        "apps-delete" => "删除此情景？当前分流设置会保留。",
         "remove-profile" => "移除后需要重新配置此账户。",
         "logout-profile" => "退出后需要重新登录此网络。",
         "restore" => "切换配置将替换当前节点和分流规则。",
@@ -243,7 +245,7 @@ fn confirm(s: State, op: &'static str, arg: String) -> AnyElement {
             .ok()
             .and_then(|p| p.0["rules"][index].as_str().map(str::to_string))
             .unwrap_or_default()
-    } else if matches!(op, "restore" | "drop-node") {
+    } else if matches!(op, "restore" | "drop-node" | "apps-delete") {
         arg.clone()
     } else {
         String::new()
@@ -319,58 +321,6 @@ fn wifi(s: State) -> AnyElement {
         }))
         .into_element()
 }
-fn apps(s: State) -> AnyElement {
-    view()
-        .gap_4()
-        .child(dynamic(move || {
-            let v = s.data.get();
-            segment(vec![
-                (
-                    "全部",
-                    v["mode"] == "OFF",
-                    Box::new(move || s.call("apps-mode", "OFF")),
-                ),
-                (
-                    "排除",
-                    v["mode"] == "EXCLUDE",
-                    Box::new(move || s.call("apps-mode", "EXCLUDE")),
-                ),
-                (
-                    "仅包含",
-                    v["mode"] == "INCLUDE",
-                    Box::new(move || s.call("apps-mode", "INCLUDE")),
-                ),
-            ])
-        }))
-        .child(field(s.query, "搜索应用", false))
-        .child(dynamic(move || {
-            let v = s.data.get();
-            let q = s.query.get().to_lowercase();
-            if v["mode"] == "OFF" {
-                return empty("computer", "全部应用", "切换到排除或仅包含模式以选择应用。");
-            }
-            card()
-                .children(
-                    v["apps"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|a| a.to_string().to_lowercase().contains(&q))
-                        .map(|app| {
-                            let id = shown(&app["id"]);
-                            row(
-                                "computer",
-                                shown(&app["name"]),
-                                id.clone(),
-                                switch(app["selected"] == true),
-                                move || s.call("apps-toggle", &id),
-                            )
-                        }),
-                )
-                .into_element()
-        }))
-        .into_element()
-}
 fn activity(s: State) -> AnyElement {
     view()
         .gap_4()
@@ -441,6 +391,28 @@ fn activity(s: State) -> AnyElement {
         .child(card().child(link(s, Logs, "查看日志", "")))
         .into_element()
 }
+fn matched_logs<'a>(log: &'a str, level: &str, query: &str) -> Vec<&'a str> {
+    let query = query.trim().to_lowercase();
+    log.lines()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            !line.trim().is_empty()
+                && lower.contains(&query)
+                && (level == "all" || lower.contains(level))
+        })
+        .collect()
+}
+
+#[test]
+fn copy_includes_all_matching_lines_in_time_order() {
+    let lines = "INFO HTTP\nWARN Dns\nERROR dns\ninfo DNS\n".repeat(110);
+    let result = matched_logs(&lines, "all", " DNS ");
+    assert_eq!(result.len(), 330);
+    assert_eq!(&result[..3], ["WARN Dns", "ERROR dns", "info DNS"]);
+    assert_eq!(matched_logs(&lines, "warn", "dns"), vec!["WARN Dns"; 110]);
+    assert!(matched_logs(&lines, "error", "http").is_empty());
+}
+
 fn logs(s: State) -> AnyElement {
     let filter = signal("all");
     view()
@@ -458,18 +430,34 @@ fn logs(s: State) -> AnyElement {
             }
             segment(items)
         }))
-        .child(field(s.query, "查找日志", false))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(view().flex_1().child(field(s.query, "查找日志", false)))
+                .child(action("复制日志", false, move || {
+                    let level = filter.get_untracked();
+                    let q = s.query.get_untracked();
+                    let content = s
+                        .output
+                        .with_untracked(|log| matched_logs(log, level, &q).join("\n"));
+                    if content.is_empty() {
+                        s.fail("没有可复制的日志");
+                    } else {
+                        s.call("copy-logs", &content);
+                    }
+                })),
+        )
         .child(dynamic(move || {
             let level = filter.get();
-            let q = s.query.get().to_lowercase();
+            let q = s.query.get();
             let log = s.output.get();
-            let rows = log
-                .lines()
+            let matches = matched_logs(&log, level, &q);
+            let count = matches.len();
+            let rows = matches
+                .into_iter()
                 .rev()
-                .filter(|line| {
-                    let lower = line.to_lowercase();
-                    lower.contains(&q) && (level == "all" || lower.contains(level))
-                })
                 .take(100)
                 .map(|l| {
                     let lower = l.to_lowercase();
@@ -492,6 +480,11 @@ fn logs(s: State) -> AnyElement {
                 })
                 .collect::<Vec<_>>();
             card()
+                .child((count > 100).then(|| {
+                    view().p_3().child(note(format!(
+                        "显示最新 100 条，复制全部 {count} 条匹配日志"
+                    )))
+                }))
                 .child(
                     rows.is_empty()
                         .then(|| empty("log", "暂无日志", "事件会按时间倒序显示。")),
@@ -721,4 +714,32 @@ fn demand(s: State) -> AnyElement {
             })
         }))
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn LogWindow() -> impl IntoElement {
+        app_window().id("main").content(|| {
+            let s = State::new();
+            provide_context(s);
+            s.page.set(Logs);
+            s.output.set("info online\nWARN first\nwarn second".into());
+            view().child(logs(s)).child(text(move || s.message.get()))
+        })
+    }
+
+    #[test]
+    fn copy_button_writes_filtered_logs_to_the_clipboard() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<LogWindow>())).unwrap();
+        app.wait_for("复制日志").unwrap();
+        app.press("role:button[警告]").unwrap();
+        app.press("role:button[复制日志]").unwrap();
+        app.wait_for("已复制日志").unwrap();
+        assert_eq!(app.screen().clipboard(), Some("WARN first\nwarn second"));
+    }
 }

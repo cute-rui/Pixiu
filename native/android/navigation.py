@@ -15,6 +15,11 @@ def screen():
     return ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
 
 
+def press(node):
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    adb("shell", "input", "tap", (left + right)//2, (top + bottom)//2)
+
+
 def find(label, tap=False, attempts=12):
     for _ in range(attempts):
         time.sleep(0.7)
@@ -26,10 +31,47 @@ def find(label, tap=False, attempts=12):
             if " ".join(label.split()) not in [" ".join(node.get(k,"").split()) for k in ("text","content-desc")]:
                 continue
             if tap:
-                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-                adb("shell", "input", "tap", (left + right)//2, (top + bottom)//2)
+                press(node)
             return
     raise RuntimeError(f"Missing Android control: {label}")
+
+
+def check_scenes():
+    find("应用分流", True)
+    find("快捷情景")
+    find("仅包含", True)
+    find("尚未选择应用，当前仍由 VPN 接管全部应用。")
+    # AOSP images ship different sets of launchers. Pick one visible system app.
+    for node in screen().iter("node"):
+        if any(node.get(k) in {"Calculator", "Calendar", "Camera", "Clock", "Contacts",
+                               "Files", "Gallery", "Messaging", "Phone", "Settings", "Browser"}
+               for k in ("text", "content-desc")):
+            press(node)
+            break
+    else:
+        raise RuntimeError("Expected a selectable launcher app")
+    find("当前仅包含 1 个应用")
+    find("保存当前", True)
+    find("保存当前应用分流")
+    entry = next(n for n in screen().iter("node") if n.get("class") == "android.widget.EditText")
+    press(entry)
+    time.sleep(0.5)
+    adb("shell", "input", "text", "Work")
+    find("确认保存", True)
+    find("Work")
+    find("全部", True)
+    find("全部应用经过 VPN。切换模式可单独选择应用。")
+    adb("shell", "am", "force-stop", "io.github.cute_rui.pixiu")
+    adb("shell", "am", "start", "-W", "-n", "io.github.cute_rui.pixiu/io.netbird.client.PixiuActivity")
+    find("分流", True)
+    find("应用分流", True)
+    find("Work", True)
+    find("当前仅包含 1 个应用")
+    Path("native-android-apps.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("删除情景", True)
+    find("确认", True)
+    find("当前仅包含 1 个应用")
+    find("保存常用组合，例如办公或旅行。")
 
 
 if __name__ == "__main__":
@@ -54,6 +96,7 @@ if __name__ == "__main__":
     find("分流", True)
     find("转发模式")
     Path("native-android-policy.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    check_scenes()
     find("设置", True)
     find("活动连接", True)
     find("活跃连接")

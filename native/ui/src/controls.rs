@@ -33,37 +33,95 @@ pub fn chip(key: &str) -> AnyElement {
         .child(icon(key, TEAL, 19.))
         .into_element()
 }
+pub fn spinner(color: u32) -> AnyElement {
+    view()
+        .w(px(16.))
+        .h(px(16.))
+        .animate_spin()
+        .child(icon("spinner", color, 16.))
+        .into_element()
+}
+
+// Bind a control to the request it launched, even when several controls
+// share an operation (for example, every row in a list of apps).
+fn feedback(f: impl Fn() + 'static) -> (impl Fn() -> bool + Copy, impl Fn()) {
+    let s = use_context::<State>().expect("Pixiu shell");
+    let started = signal(0u64);
+    let busy =
+        move || started.get() != 0 && started.get() == s.serial.get() && s.pending.get().is_some();
+    let press = move || {
+        let previous = s.serial.get_untracked();
+        f();
+        let ticket = s.serial.get_untracked();
+        if ticket != previous {
+            started.try_set(ticket);
+        }
+    };
+    (busy, press)
+}
+
+fn indicator(busy: impl Fn() -> bool + Copy + 'static, color: u32) -> AnyElement {
+    dynamic(move || {
+        busy().then(|| {
+            view()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .items_center()
+                .justify_center()
+                .child(spinner(color))
+        })
+    })
+    .into_element()
+}
+
 pub fn glyph(key: &str, label: &'static str, f: impl Fn() + 'static) -> AnyElement {
+    let (busy, press) = feedback(f);
     button()
+        .busy(busy)
+        .disabled(busy)
         .accessibility_label(label)
         .bg(rgb(WHITE))
         .rounded(px(20.))
         .p(px(10.))
         .hover(|v| v.bg(rgb(SOFT)))
         .active(|v| v.opacity(0.62))
-        .on_press(f)
-        .child(icon(key, INK, 19.))
+        .on_press(press)
+        .child(
+            view()
+                .style_when(busy, |v| v.opacity(0.))
+                .child(icon(key, INK, 19.)),
+        )
+        .child(indicator(busy, TEAL))
         .into_element()
 }
 pub fn action(label: impl Into<String>, primary: bool, f: impl Fn() + 'static) -> AnyElement {
     let label = label.into();
+    let (busy, press) = feedback(f);
+    let color = if primary { WHITE } else { TEAL };
     button()
+        .busy(busy)
+        .disabled(busy)
         .accessibility_label(label.clone())
         .bg(rgb(if primary { TEAL } else { SOFT }))
         .rounded(px(11.))
         .items_center()
         .px_4()
         .py_3()
-        .on_press(f)
+        .on_press(press)
         .hover(|v| v.opacity(0.87))
         .active(|v| v.opacity(0.64))
         .focus_visible(|v| v.border_2().border_color(rgb(0x40977d)))
         .child(
             text(label)
+                .style_when(busy, |v| v.opacity(0.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(14.))
-                .text_color(rgb(if primary { WHITE } else { TEAL })),
+                .text_color(rgb(color)),
         )
+        .child(indicator(busy, color))
         .into_element()
 }
 pub fn choices(items: Vec<AnyElement>) -> AnyElement {
@@ -82,20 +140,26 @@ pub fn segment(items: Vec<(&'static str, bool, Box<dyn Fn()>)>) -> AnyElement {
         .p_1()
         .gap_1()
         .children(items.into_iter().map(|(label, active, f)| {
+            let (busy, press) = feedback(f);
             button()
+                .busy(busy)
+                .disabled(busy)
+                .accessibility_label(label)
                 .flex_1()
                 .items_center()
                 .rounded(px(10.))
                 .py(px(10.))
-                .on_press(f)
+                .on_press(press)
                 .bg(rgb(if active { WHITE } else { 0xe2ebe8 }))
                 .active(|v| v.opacity(0.6))
                 .child(
                     text(label)
+                        .style_when(busy, |v| v.opacity(0.))
                         .text_color(rgb(if active { TEAL } else { MUTED }))
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
+                .child(indicator(busy, TEAL))
         }))
         .into_element()
 }
@@ -106,9 +170,21 @@ pub fn row(
     end: AnyElement,
     f: impl Fn() + 'static,
 ) -> AnyElement {
+    leading_row(chip(key), label, detail, end, f)
+}
+pub fn leading_row(
+    leading: AnyElement,
+    label: impl Into<String>,
+    detail: impl Into<String>,
+    end: AnyElement,
+    f: impl Fn() + 'static,
+) -> AnyElement {
     let label = label.into();
     let detail = detail.into();
+    let (busy, press) = feedback(f);
     button()
+        .busy(busy)
+        .disabled(busy)
         .w(relative(1.))
         .accessibility_label(label.clone())
         .flex_row()
@@ -118,8 +194,8 @@ pub fn row(
         .style_when(compact, |v| v.p_3())
         .hover(|v| v.bg(rgb(0xf6faf8)))
         .active(|v| v.bg(rgb(SOFT)))
-        .on_press(f)
-        .child(chip(key))
+        .on_press(press)
+        .child(leading)
         .child(
             view()
                 .flex_1()
@@ -138,7 +214,13 @@ pub fn row(
                         .number_of_lines(2)
                 })),
         )
-        .child(end)
+        .child(
+            view()
+                .min_w(px(18.))
+                .items_center()
+                .child(view().style_when(busy, |v| v.opacity(0.)).child(end))
+                .child(indicator(busy, TEAL)),
+        )
         .into_element()
 }
 pub fn link(

@@ -4,5 +4,5 @@
   "version": "0.2.0",
   "rust": ".",
   "root": "App",
-  "capabilities": { "host": ["pixiu"] }
+  "capabilities": { "host": ["pixiu"], "clipboard": true }
 }

@@ -149,17 +149,27 @@ pub fn session(s: State, id: String) -> AnyElement {
                                 .child((!fp.is_empty()).then(|| {
                                     text(fp.clone()).selectable(true).text_color(rgb(INK))
                                 }))
-                                .child(action(
-                                    if pending.get() {
-                                        "连接中…"
-                                    } else if fp.is_empty() {
-                                        "连接"
-                                    } else {
-                                        "已核对指纹并信任"
-                                    },
-                                    true,
-                                    connect,
-                                ))
+                                .child(if pending.get() {
+                                    view()
+                                        .flex_row()
+                                        .gap_2()
+                                        .justify_center()
+                                        .items_center()
+                                        .py_3()
+                                        .child(spinner(TEAL))
+                                        .child(note("正在连接"))
+                                        .into_element()
+                                } else {
+                                    action(
+                                        if fp.is_empty() {
+                                            "连接"
+                                        } else {
+                                            "已核对指纹并信任"
+                                        },
+                                        true,
+                                        connect,
+                                    )
+                                })
                         })),
                 )
                 .into_element()

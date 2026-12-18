@@ -70,9 +70,17 @@ fn hero(s: State) -> AnyElement {
                 )
                 .child(dynamic(move || {
                     let st = s.status.get();
+                    let pending = s.pending.get();
+                    let busy = matches!(pending, Some("up" | "down"));
+                    let connecting =
+                        matches!(status_label(&st["daemonStatus"]), "正在连接" | "正在断开");
                     let disconnect = s.connected()
                         || matches!(status_label(&st["daemonStatus"]), "正在连接" | "等待登录");
-                    let label = if disconnect {
+                    let label = if pending == Some("up") {
+                        "正在连接"
+                    } else if pending == Some("down") {
+                        "正在断开"
+                    } else if disconnect {
                         "断开连接"
                     } else if st["daemonStatus"] == "不可用" {
                         "设置服务"
@@ -80,6 +88,8 @@ fn hero(s: State) -> AnyElement {
                         "连接网络"
                     };
                     button()
+                        .busy(busy || connecting)
+                        .disabled(busy || status_label(&st["daemonStatus"]) == "正在断开")
                         .accessibility_label(label)
                         .flex_row()
                         .gap_2()
@@ -99,15 +109,19 @@ fn hero(s: State) -> AnyElement {
                                 s.call("up", "")
                             }
                         })
-                        .child(icon(
-                            if label == "设置服务" {
-                                "settings"
-                            } else {
-                                "power"
-                            },
-                            INK,
-                            18.,
-                        ))
+                        .child(if busy || connecting {
+                            spinner(INK)
+                        } else {
+                            icon(
+                                if label == "设置服务" {
+                                    "settings"
+                                } else {
+                                    "power"
+                                },
+                                INK,
+                                18.,
+                            )
+                        })
                         .child(
                             text(label)
                                 .text_color(rgb(INK))
