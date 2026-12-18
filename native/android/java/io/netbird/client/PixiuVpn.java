@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.os.IBinder;
 import io.netbird.client.tool.MDMBridge;
 import io.netbird.client.tool.Preferences;
+import io.netbird.client.tool.ServiceStateListener;
 import io.netbird.client.tool.VPNService;
 import io.netbird.gomobile.android.Android;
 import io.netbird.gomobile.android.ConnectionListener;
@@ -21,6 +22,7 @@ public final class PixiuVpn extends VPNService {
 
     @Override public void onCreate() {
         super.onCreate();
+        session.addServiceStateListener(session);
         session.setConnectionStateListener(session);
     }
 
@@ -28,22 +30,29 @@ public final class PixiuVpn extends VPNService {
 
     @Override public void onDestroy() {
         session.removeConnectionStateListener();
+        session.removeServiceStateListener(session);
         session.generation.incrementAndGet();
         worker.shutdownNow();
         super.onDestroy();
     }
 
-    final class Session extends MyLocalBinder implements ConnectionListener {
+    final class Session extends MyLocalBinder implements ConnectionListener, ServiceStateListener {
         volatile String ip = "", fqdn = "", state = "未连接";
         volatile String active = "", notice = "";
         private final AtomicLong generation = new AtomicLong();
 
         public void onAddressChanged(String name, String address) { fqdn=name; ip=address; }
         public void onPeersListChanged(long count) {}
+        public void onStarted() { offline("连接中"); }
+        public void onStopped() { onDisconnected(); }
+        public void onError(String message) {} // Nonfatal route errors also arrive here.
+
+        // Losing management or signal can temporarily change the notification
+        // without tearing down WireGuard. Keep the live exit in that case.
         public void onStateChanged(long code) {
-            if (code == Android.ClientStateNoNetwork) offline("网络不可用");
+            if (code == Android.ClientStateNoNetwork) state = "网络不可用";
         }
-        public void onConnecting() { offline("连接中"); }
+        public void onConnecting() { state = "连接中"; }
         public void onDisconnecting() { offline("断开中"); }
         public void onDisconnected() { offline("未连接"); ip=""; fqdn=""; }
 
@@ -56,14 +65,14 @@ public final class PixiuVpn extends VPNService {
 
         // Never call the Go engine synchronously from its own callback.
         public void onConnected() {
-            long ticket = generation.incrementAndGet();
             state = "已连接";
-            active = "";
+            if (!active.isEmpty()) return;
+            long ticket = generation.get();
             worker.execute(() -> restore(ticket, 0));
         }
 
         private synchronized void restore(long ticket, int attempt) {
-            if (ticket != generation.get() || !isRunning()) return;
+            if (ticket != generation.get() || !active.isEmpty() || !state.equals("已连接") || !isRunning()) return;
             var prefs = new Preferences(PixiuVpn.this);
             String name = prefs.getPixiuNode();
             if (name.isEmpty() || MDMBridge.restrictions(PixiuVpn.this).features.disableNetworks) return;
@@ -119,7 +128,7 @@ public final class PixiuVpn extends VPNService {
             try {
                 String options = loadProfile(yaml, name);
                 dropOtherExits(list, null);
-                // Also rebuild the TUN and packet listener for the same node on a new tunnel.
+                // Publish the default route even for the same node on a new tunnel.
                 pixiuSelectNode(name);
                 Android.pixiuControl("settings", options);
                 return yaml;

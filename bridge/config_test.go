@@ -91,6 +91,9 @@ func TestBuildRuntimeInvalid(t *testing.T) {
 
 func TestBuildRuntimeKeepsProvidersAndGeoRules(t *testing.T) {
 	raw := []byte(`
+external-ui: ui
+external-ui-name: dashboard
+external-ui-url: https://example.invalid/ui.zip
 proxies:
   - {name: exit, type: ss, server: 100.64.0.8, port: 443}
 proxy-groups:
@@ -125,6 +128,11 @@ rules:
 	}
 	if _, ok := doc["proxy-providers"]; !ok {
 		t.Fatal("proxy-providers were removed")
+	}
+	for _, key := range []string{"external-ui", "external-ui-name", "external-ui-url"} {
+		if _, found := doc[key]; found {
+			t.Fatalf("runtime retained dashboard setting %s", key)
+		}
 	}
 	if _, ok := doc["rule-providers"]; !ok {
 		t.Fatal("rule-providers were removed")

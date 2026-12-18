@@ -17,6 +17,7 @@ data="/data/user/0/"+app
 def setup():
     # Secrets never appear in apk assets, command arguments or screenshots.
     os.umask(0o077)
+    adb("shell","settings","put","system","screen_off_timeout","1800000")
     material=dict(line.split("=",1) for line in (root/"device-material").read_text().splitlines() if "=" in line)
     url=urlsplit(material["url"])
     host=url.hostname+":"+str(url.port or (443 if url.scheme=="https" else 80))
@@ -61,6 +62,41 @@ def expect_exit(phase):
             return
         time.sleep(2)
     raise RuntimeError(phase+" did not return the token")
+
+def cold_start():
+    old_pid=adb("shell","pidof",app).strip()
+    adb("shell","input","keyevent","KEYCODE_WAKEUP")
+    # Stop the active VPN process and wait for ActivityManager to launch a new one.
+    launch=adb("shell","am","start","-S","-W","-n",app+"/io.netbird.client.PixiuActivity")
+    new_pid=adb("shell","pidof",app).strip()
+    if not new_pid or new_pid==old_pid or b"Status: ok" not in launch:
+        raise RuntimeError("Pixiu process did not restart")
+    # A restored VPN may already be connecting. Never toggle it off. Emit
+    # only known states on failure, never the screen, peer data or logcat.
+    known={"已连接","连接网络","正在连接","未连接","断开连接","正在断开",
+           "网络不可用","等待登录","需要登录","总览","出口","设置"}
+    observed=set()
+    foreground=False
+    for _ in range(24):
+        time.sleep(0.7)
+        try:
+            ui=screen()
+        except (ET.ParseError,subprocess.CalledProcessError):
+            continue
+        nodes=list(ui.iter("node"))
+        foreground=any(n.get("package")==app for n in nodes)
+        labels={" ".join(n.get(k,"").split()):n for n in nodes for k in ("text","content-desc")}
+        observed.update(known.intersection(labels))
+        if "已连接" in labels:
+            print("Cold start reconnected automatically",flush=True)
+            break
+        if "连接网络" in labels:
+            press(labels["连接网络"])
+            break
+    else:
+        raise RuntimeError(f"Cold start foreground={foreground}, states={sorted(observed)}")
+    find("已连接",attempts=40)
+    expect_exit("Cold start with saved exit")
 
 def switch_back_from_netbird():
     find("出口",True)
@@ -108,11 +144,7 @@ try:
     find("连接网络",True,attempts=30)
     find("已连接",attempts=40)
     expect_exit("Reconnect without selecting another node")
-    adb("shell","am","force-stop",app)
-    adb("shell","am","start","-W","-n",app+"/io.netbird.client.PixiuActivity")
-    find("连接网络",True)
-    find("已连接",attempts=40)
-    expect_exit("Cold start with saved exit")
+    cold_start()
     switch_back_from_netbird()
 finally:
     subprocess.run(["adb","shell","pm","clear",app],capture_output=True)

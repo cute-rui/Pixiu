@@ -458,6 +458,7 @@ impl Profile {
             "external-controller-pipe",
             "external-controller-unix",
             "external-ui-url",
+            "external-ui-name",
             "external-ui",
             "external-controller-cors",
         ] {
@@ -658,6 +659,7 @@ mod tests {
     #[test]
     fn runtime_only_and_idempotent() {
         let mut p = Profile::parse(DEFAULT).unwrap();
+        p.0["external-ui-name"] = Value::from("dashboard");
         p.add("s5", "edge", "100.91.0.1:1080", "", "").unwrap();
         p.change(
             "dns",
@@ -677,6 +679,8 @@ mod tests {
                 .unwrap()
         };
         let r = merge(&p);
+        assert!(r.0["external-ui-name"].is_null());
+        assert_eq!(p.0["external-ui-name"].as_str(), Some("dashboard"));
         assert_eq!(merge(&r).0, r.0);
         assert_eq!(p.0["dns"], r.0["dns"]);
         assert!(p.0["secret"].is_null());

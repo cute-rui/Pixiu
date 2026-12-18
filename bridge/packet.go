@@ -20,23 +20,18 @@ import (
 
 // Addresses Clash Meta for Android gives its VpnService tun.
 // 172.19.0.1/30 is the gateway. 172.19.0.2 is the next address, used as the DNS portal.
-// The system stack rewrites a flow onto that pair and writes it back to the tun,
-// so the host TCP stack delivers it to the local forwarder.
 const (
 	cmfaGateway4 = "172.19.0.1/30"
 	cmfaMTU      = 9000
 )
 
-// packetStack is the Mihomo Android system stack, fed with packets NetBird
+// packetStack is the mobile userspace stack, fed with packets NetBird
 // diverted out of its own tun. Mihomo does not own that tun fd.
 type packetStack struct {
 	mu    sync.Mutex
 	pipe  *tunPipe
 	stack tun.Stack
-	// back is where generated packets re-enter the tun. It has to outlive the
-	// pipe: Apply and Restack close the pipe, and Android restacks after every
-	// select. A writer stored only on the pipe is gone, so the DNS answer is
-	// built and then discarded.
+	// The return writer outlives the pipe when a profile is replaced.
 	back io.Writer
 }
 
@@ -105,6 +100,7 @@ func (p *packetStack) stop() {
 	}
 	if stack != nil {
 		_ = stack.Close()
+		mlog.Infoln("pixiu packet stack stopped")
 	}
 }
 

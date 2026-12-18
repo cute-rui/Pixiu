@@ -3,6 +3,7 @@ package bridge
 import (
 	"strings"
 	"sync"
+	"time"
 
 	mlog "github.com/metacubex/mihomo/log"
 )
@@ -42,7 +43,8 @@ func init() {
 			if event.LogLevel < mlog.INFO || event.LogLevel >= mlog.SILENT {
 				continue
 			}
-			line := event.LogLevel.String() + " " + strings.TrimSpace(event.Payload)
+			at := time.Now().Format("15:04:05.000Z07:00")
+			line := at + " " + event.LogLevel.String() + " " + strings.TrimSpace(event.Payload)
 			logMu.Lock()
 			logLines = append(logLines, line)
 			if len(logLines) > logCap {

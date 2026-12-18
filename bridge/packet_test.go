@@ -3,6 +3,10 @@ package bridge
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"sync"
@@ -99,12 +103,92 @@ func TestOffloadedTCPSynIsAnswered(t *testing.T) {
 	}
 }
 
-// TestProbeHostDNSIsAnswered drives the phone path: the return writer is
-// installed, the profile is applied (which closes the stack), the node is
-// selected, and the stack is reopened the way Android does after rebuilding
-// the tun. The query is addressed to DNSAddress, which is where the VPN
-// sends it, and the reply has to come back on that writer with the host's
-// A record.
+// Feed two segments of one TCP stream through the mobile stack and a loopback
+// CONNECT proxy, switching the TUN writer between segments. No public dial.
+func TestTCPStreamSurvivesTUNRenewal(t *testing.T) {
+	received := make(chan byte, 2)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			t.Errorf("unexpected proxy method %s", r.Method)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(10 * time.Second))
+		fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		for range 2 {
+			b, err := rw.ReadByte()
+			if err != nil {
+				return
+			}
+			received <- b
+		}
+	}))
+	defer proxy.Close()
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	e.SetProtectFunc(func(int) bool { return true })
+	back := &capture{}
+	e.SetReturnWriter(back)
+	raw := fmt.Sprintf("proxies: [{name: test, type: http, server: 127.0.0.1, port: %d}]",
+		proxy.Listener.Addr().(*net.TCPAddr).Port)
+	if _, err := e.ApplySubscription([]byte(raw), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Select("test"); err != nil {
+		t.Fatal(err)
+	}
+	send := func(pkt []byte) {
+		t.Helper()
+		if err := e.WritePacket(pkt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(tcpSyn())
+	deadline := time.Now().Add(3 * time.Second)
+	for back.count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	reply := back.first()
+	if len(reply) < 40 || reply[33]&0x12 != 0x12 {
+		t.Fatal("expected SYN-ACK")
+	}
+	ack := tcpSyn()
+	ack[33] = 0x10
+	binary.BigEndian.PutUint32(ack[24:28], 2)
+	binary.BigEndian.PutUint32(ack[28:32], binary.BigEndian.Uint32(reply[24:28])+1)
+	send(ack)
+	for i, b := range []byte("ab") {
+		if i == 1 {
+			e.SetReturnWriter(&capture{})
+			if err := e.Restack(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		data := append(bytes.Clone(ack), b)
+		data[33] = 0x18
+		binary.BigEndian.PutUint16(data[2:4], uint16(len(data)))
+		binary.BigEndian.PutUint32(data[24:28], uint32(2+i))
+		send(data)
+		select {
+		case got := <-received:
+			if got != b {
+				t.Fatalf("got %q, want %q", got, b)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatalf("proxy did not receive segment %d", i+1)
+		}
+	}
+}
+
+// The VPN's DNS portal must answer using the new writer after TUN renewal.
 func TestProbeHostDNSIsAnswered(t *testing.T) {
 	if err := PrepareHome(t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -125,8 +209,17 @@ func TestProbeHostDNSIsAnswered(t *testing.T) {
 	if err := e.Select("sjc"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Restack(); err != nil {
-		t.Fatal(err)
+	pipe := e.packets.pipe
+	old := back
+	back = &capture{}
+	e.SetReturnWriter(back)
+	for i := 0; i < 2; i++ {
+		if err := e.Restack(); err != nil {
+			t.Fatal(err)
+		}
+		if e.packets.pipe != pipe {
+			t.Fatal("TUN renewal replaced a live userspace stack")
+		}
 	}
 	portal := netip.MustParseAddr(DNSAddress)
 	if err := e.WritePacket(dnsQuery(portal)); err != nil {
@@ -136,6 +229,9 @@ func TestProbeHostDNSIsAnswered(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if pkt := back.dnsReply(portal, want); pkt != nil {
+			if old.count() != 0 {
+				t.Fatal("DNS response sent to retired TUN")
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

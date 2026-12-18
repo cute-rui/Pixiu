@@ -167,6 +167,11 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 		doc[key] = 0
 	}
 	doc["allow-lan"] = false
+	// A subscription must not install a second dashboard in the VPN process.
+	// Either a path or a name enables Mihomo's automatic UI downloader.
+	for _, key := range []string{"external-ui", "external-ui-name", "external-ui-url"} {
+		delete(doc, key)
+	}
 	if dns, ok := doc["dns"].(map[string]any); ok {
 		delete(dns, "listen")
 	}

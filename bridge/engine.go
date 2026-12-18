@@ -264,8 +264,9 @@ func (e *Engine) Select(name string) error {
 	return nil
 }
 
-// Restack reopens the system stack after the VPN tun is rebuilt.
-// Rebuilding the tun drops the listener on 172.19.0.1, which the stack needs.
+// Restack ensures forwarding after a platform TUN renewal. MIPS owns its
+// TCP state in userspace and never binds the platform fd. SetReturnWriter
+// already switches the return path. Closing a live stack here loses flows.
 func (e *Engine) Restack() error {
 	e.mu.Lock()
 	name := e.selected
@@ -273,7 +274,6 @@ func (e *Engine) Restack() error {
 	if name == "" {
 		return nil
 	}
-	e.packets.stop()
 	return e.packets.start()
 }
 
