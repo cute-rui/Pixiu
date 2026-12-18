@@ -24,6 +24,7 @@ fn hero(s: State) -> AnyElement {
                 .gap_3()
                 .p_5()
                 .style_when(wide, |v| v.px_8().py_7())
+                .style_when(compact, |v| v.py_3().px_4().gap_2())
                 .child(
                     view()
                         .flex_row()
@@ -156,11 +157,13 @@ pub fn home(s: State) -> AnyElement {
     view()
         .gap_4()
         .style_when(wide, |v| v.gap_5())
+        .style_when(compact, |v| v.gap_2())
         .child(hero(s))
         .child(
             view()
                 .gap_3()
                 .style_when(wide, |v| v.flex_row().gap_4())
+                .style_when(compact, |v| v.gap_2())
                 .child(dynamic(move || {
                     let selected = s.selected.get();
                     let running = s.running();
@@ -207,6 +210,7 @@ pub fn home(s: State) -> AnyElement {
                     .w(relative(1.))
                     .p_4()
                     .gap_4()
+                    .style_when(compact, |v| v.p_3().gap_2())
                     .items_start()
                     .on_press(move || s.open(Activity))
                     .active(|v| v.opacity(0.7))

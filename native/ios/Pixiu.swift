@@ -143,7 +143,10 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 var result: [String:Any] = ["status":status,"selected":selected]
                 if op == "load" {
                     #if targetEnvironment(simulator)
-                    NSLog("Pixiu: Rust dashboard requested host state")
+                    // A simulator-only readiness marker. simctl console attachment can
+                    // stall independently of a running app on a cold CI simulator.
+                    let marker=URL(fileURLWithPath:NSHomeDirectory()).appendingPathComponent("tmp/pixiu-dashboard")
+                    try? Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to:marker,options:.atomic)
                     #endif
                     let prefs=UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)
                     result["profile"] = yaml

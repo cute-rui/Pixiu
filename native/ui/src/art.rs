@@ -53,6 +53,8 @@ pub fn landscape() -> AnyElement {
         // markers so they stay circular as the window changes proportions.
         let (width, height) = if wide() {
             ((window().width.0 - 258.) * 0.78, 198.)
+        } else if compact() {
+            ((window().width.0 - 24.) * 0.95, 153.)
         } else {
             ((window().width.0 - 32.) * 0.95, 177.)
         };

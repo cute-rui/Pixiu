@@ -43,10 +43,13 @@ if __name__ == "__main__":
     find("分流", True)
     find("DNS 解析")
     find("直连", True)
+    Path("native-android-apply.png").write_bytes(adb("exec-out", "screencap", "-p"))
     # Confirm a persisted change after destroying the Rust view and host.
     time.sleep(2)
     adb("shell","am","force-stop","io.github.cute_rui.pixiu")
     adb("shell","am","start","-W","-n","io.github.cute_rui.pixiu/io.netbird.client.PixiuActivity")
+    find("出口流量")
+    adb("shell","input","swipe",150,490,150,170,350)
     find("全部直连")
     find("分流", True)
     find("转发模式")

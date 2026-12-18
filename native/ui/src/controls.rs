@@ -115,6 +115,7 @@ pub fn row(
         .gap_3()
         .items_center()
         .p_4()
+        .style_when(compact, |v| v.p_3())
         .hover(|v| v.bg(rgb(0xf6faf8)))
         .active(|v| v.bg(rgb(SOFT)))
         .on_press(f)

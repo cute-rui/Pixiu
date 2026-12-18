@@ -55,6 +55,9 @@ const LINE: u32 = 0xdde7e4;
 const RED: u32 = 0xb43a37;
 const PHONE: bool = cfg!(any(target_os = "ios", target_os = "android"));
 const ANDROID: bool = cfg!(target_os = "android");
+fn compact() -> bool {
+    !wide() && window().height < px(715.)
+}
 fn wide() -> bool {
     window().width >= px(780.)
 }
@@ -113,6 +116,7 @@ fn shell() -> impl IntoElement {
                                 .p_4()
                                 .gap_4()
                                 .pb_6()
+                                .style_when(compact, |v| v.p_3())
                                 .style_when(wide, |v| v.px_8().pb_8().pt_4().gap_5())
                                 .child(match page {
                                     Home => dashboard::home(s),

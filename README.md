@@ -4,6 +4,8 @@ Pixiu combines NetBird private networking with a Mihomo exit. The desktop, Andro
 
 [Download main builds](https://github.com/cute-rui/Pixiu/releases/tag/prerelease) · [Setup and CLI](native/README.md) · [Builds and tests](https://github.com/cute-rui/Pixiu/actions/workflows/native.yml)
 
+![Pixiu desktop dashboard with network controls, traffic and DNS policy](native/docs/dashboard.png)
+
 ## Install
 
 Check the download against `SHA256SUMS`. Keep all files in the extracted folder together. Desktop packages include the headless NetBird and Mihomo programs. The only packaged user interface is Pixiu.
