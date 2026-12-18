@@ -7,13 +7,12 @@ permissions:
   contents: read
 
 jobs:
-  installer:
+  release-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash .github/scripts/installer-workflows_test.sh
+      - run: bash .github/scripts/release_test.sh
   linux:
-    name: linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +22,6 @@ jobs:
           cache-dependency-path: |
             bridge/go.sum
             netbird/go.sum
-            cli/go.sum
       - name: bridge
         working-directory: bridge
         run: go test ./...
@@ -32,50 +30,3 @@ jobs:
         env:
           GOPROXY: https://proxy.golang.org,direct
         run: go test -count=1 -run 'Overlay|PacketDestination|ReadDiverts|InjectSkips' ./client/iface/device/
-      - name: cli
-        working-directory: cli
-        env:
-          GOPROXY: https://proxy.golang.org,direct
-        run: |
-          go test ./...
-          go build -o pixiu .
-
-  macos:
-    name: macos
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.7"
-          cache-dependency-path: |
-            bridge/go.sum
-            netbird/go.sum
-            cli/go.sum
-      - name: cli
-        working-directory: cli
-        env:
-          GOPROXY: https://proxy.golang.org,direct
-        run: |
-          go test ./...
-          go build -o pixiu .
-
-  windows:
-    name: windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.7"
-          cache-dependency-path: |
-            bridge/go.sum
-            netbird/go.sum
-            cli/go.sum
-      - name: cli
-        working-directory: cli
-        env:
-          GOPROXY: https://proxy.golang.org,direct
-        run: |
-          go test ./...
-          go build -o pixiu.exe .

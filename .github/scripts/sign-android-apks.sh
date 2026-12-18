@@ -56,30 +56,13 @@ if [ -z "${jarsigner}" ] || [ ! -x "${jarsigner}" ]; then
   exit 1
 fi
 
-want=(arm64-v8a armeabi-v7a x86_64 x86)
-if [[ "${2:-}" == --nsh ]]; then
-  want=(arm64-v8a x86_64)
-fi
+want=(arm64-v8a x86_64)
 shopt -s nullglob
-found=("${dest}"/pixiu-android-*.apk)
-if [ "${#found[@]}" -eq 0 ]; then
-  echo "no pixiu android apks in ${dest}" >&2
+found=("$dest"/*.apk)
+if [ "${#found[@]}" -ne "${#want[@]}" ]; then
+  echo "expected exactly ${#want[@]} APKs in $dest" >&2
   exit 1
 fi
-
-for apk in "${found[@]}"; do
-  base=$(basename "${apk}")
-  ok=0
-  for abi in "${want[@]}"; do
-    if [ "${base}" = "pixiu-android-${abi}.apk" ]; then
-      ok=1
-    fi
-  done
-  if [ "${ok}" -ne 1 ]; then
-    echo "unexpected apk: ${base}" >&2
-    exit 1
-  fi
-done
 
 for abi in "${want[@]}"; do
   if [ ! -f "${dest}/pixiu-android-${abi}.apk" ]; then

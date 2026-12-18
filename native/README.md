@@ -45,7 +45,7 @@ pixiu flush-dns
 pixiu stop
 ```
 
-The Wi-Fi guard requires an explicit `--yes` on a blocked network. As with the Go CLI, cron records a schedule for the user to install. Upgrade reports the version and release location. Uninstall removes only the native runtime directory, preserving the shared config. The GUI has no arbitrary shell command field.
+The Wi-Fi guard requires an explicit `--yes` on a blocked network. The `cron` command records a schedule for the user to install. Upgrade reports the version and release location. Uninstall removes only the native runtime directory, preserving the shared config. The GUI has no arbitrary shell command field.
 
 ## Maintaining the integrations
 

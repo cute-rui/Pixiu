@@ -29,7 +29,6 @@ The private network keeps overlay prefixes and selected non-default routes. The 
 
 - [native](native) contains the application, platform hosts, Rust CLI, packaging and smoke tests. The shared Rust code owns navigation, profiles and policy editing.
 - [bridge](bridge) and [netbird](netbird) contain the existing mobile packet path. [android-client](android-client) supplies the service library. [ios-client](ios-client) supplies the network extension, SDK integration and service models.
-- The historical Verge and Go CLI sources remain for reference and compatibility tests. Release jobs use the Rust workspace.
 - The [native workflow](.github/workflows/native.yml) runs the shared tests, the upstream compatibility suite, desktop binary tests and mobile simulator checks. Release jobs validate the file list and checksums before updating the main prerelease. The [Android exit test](.github/workflows/android-ss.yml) exercises the signed APK against the configured CI peer on demand.
 
 The root [license](LICENSE) contains NetBird's BSD-3-Clause text and its AGPL exceptions for the server components. Each vendored source tree retains its upstream license. See also [Mihomo's GPL-3.0 license](native/LICENSE-Mihomo.txt).

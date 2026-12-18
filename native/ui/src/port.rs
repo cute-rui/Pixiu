@@ -142,13 +142,6 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             }
         }
         "details" => nb(&["status", "--detail"])?,
-        "login" => {
-            if arg.is_empty() {
-                nb(&["login"])?
-            } else {
-                nb(&["login", "--management-url", arg])?
-            }
-        }
         "extend" => nb(&["login", "--extend"])?,
         "server" => {
             let [url, key]: [String; 2] = serde_json::from_str(arg)?;
@@ -197,25 +190,8 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             d.api("POST", "/cache/dns/flush", None)?;
             "DNS 缓存已清除".into()
         }
-        "memory" => {
-            let stats = d.api("GET", "/connections", None)?;
-            format!(
-                "内存用量    {} B",
-                stats["memory"].as_u64().context("Mihomo 未报告内存用量")?
-            )
-        }
-        "version" | "groups" | "rules" | "rule-providers" | "proxy-providers" => {
-            let data = d.api(
-                "GET",
-                match op {
-                    "version" => "/version",
-                    "groups" => "/proxies",
-                    "rule-providers" => "/providers/rules",
-                    "proxy-providers" => "/providers/proxies",
-                    _ => "/rules",
-                },
-                None,
-            )?;
+        "groups" | "rules" | "rule-providers" | "proxy-providers" => {
+            let data = d.inspect(op)?;
             let mut items = Vec::new();
             if op == "rules" {
                 for r in data["rules"].as_array().into_iter().flatten() {

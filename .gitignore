@@ -4,7 +4,3 @@ node_modules/
 **/*.apk
 **/*.aab
 **/*.aar
-cli/pixiu
-cli/pixiu.exe
-verge/src-tauri/sidecar/
-verge/src-tauri/gen/

@@ -575,6 +575,17 @@ impl Desktop {
             serde_json::from_str(&raw)?
         })
     }
+    pub fn inspect(&self, section: &str) -> Result<Json> {
+        let path = match section {
+            "version" => "/version",
+            "rules" => "/rules",
+            "groups" => "/proxies",
+            "rule-providers" => "/providers/rules",
+            "proxy-providers" => "/providers/proxies",
+            _ => bail!("未知的查询项"),
+        };
+        self.api("GET", path, None)
+    }
     fn group_path(group: &str) -> Result<String> {
         ensure!(!matches!(group, "." | ".." | ""), "代理组名称无效");
         let encoded = url::form_urlencoded::byte_serialize(group.as_bytes())
@@ -613,6 +624,8 @@ fn wifi_guard() {
     assert!(!allowed(Some("guest"), &list, false));
     assert!(allowed(Some("guest"), &list, true));
     assert!(allowed(None, &list, false));
+    assert!(allowed(Some(""), &list, false));
+    assert!(allowed(Some("guest"), &[], false));
     assert!(allowed(Some("other"), &list, false));
 }
 

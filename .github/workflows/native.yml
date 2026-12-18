@@ -35,11 +35,6 @@ jobs:
       - name: Build native binaries
         working-directory: native
         run: cargo build --locked --release --bins
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
-        with:
-          name: dependency-lock
-          path: native/Cargo.lock
       - name: Launch GTK and capture both layouts
         if: runner.os == 'Linux'
         working-directory: native
@@ -66,7 +61,6 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      # The NetBird host uses SwiftUI's iOS 26 interfaces at compile time.
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '26'
@@ -165,18 +159,15 @@ jobs:
           path: android-client/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Build unsigned Native Shell release splits
-        if: &publish_nsh >-
-          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/nsh-rust') &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: &release_build github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
-          NETBIRD_APPLICATION_ID: io.github.cute_rui.pixiu
           PIXIU_RES: ${{ runner.temp }}/pixiu-res
           PIXIU_LIBS: ${{ runner.temp }}/native-libs
           NSH_JAVA: ${{ github.workspace }}/nsh-source/crates/nsh-platform-android/java
         working-directory: android-client
         run: bash gradlew --no-daemon -I "$GITHUB_WORKSPACE/native/android/host.gradle" :app:assembleRelease
       - name: Sign and verify both NSH APKs
-        if: *publish_nsh
+        if: *release_build
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -195,10 +186,10 @@ jobs:
           trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
           export APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
-          bash .github/scripts/sign-android-apks.sh signed --nsh
+          bash .github/scripts/sign-android-apks.sh signed
           python3 native/android/audit.py signed/*.apk
       - uses: actions/upload-artifact@v4
-        if: *publish_nsh
+        if: *release_build
         with:
           name: pixiu-nsh-signed
           path: signed/*.apk
@@ -219,7 +210,7 @@ jobs:
 
   release:
     needs: [compatibility, desktop, android, ios]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/nsh-rust')
+    if: *release_build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -230,17 +221,7 @@ jobs:
           pattern: 'pixiu-{native-*,ios-device,ios-simulator,nsh-signed}'
           path: dist
           merge-multiple: true
-      - name: Check the exact set of distribution files
-        working-directory: dist
-        run: |
-          set -euo pipefail
-          files=(pixiu-linux-amd64.tar.gz pixiu-darwin-arm64.tar.gz pixiu-windows-amd64.zip
-                 pixiu-android-arm64-v8a.apk pixiu-android-x86_64.apk Pixiu-unsigned.ipa Pixiu-simulator.zip)
-          diff -u <(printf '%s\n' "${files[@]}" | sort) <(find . -type f -printf '%P\n' | sort)
-          sha256sum "${files[@]}" > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - name: Publish verified main packages
-        if: github.ref == 'refs/heads/main'
+      - name: Verify and publish main packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-rolling-prerelease.sh dist

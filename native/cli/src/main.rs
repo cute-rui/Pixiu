@@ -284,16 +284,7 @@ fn main() -> Result<()> {
             p.drop_node(&name)?;
             d.apply(&p)?;
         }
-        Action::Inspect { section } => {
-            let path = match section.as_str() {
-                "rules" => "/rules",
-                "groups" => "/proxies",
-                "rule-providers" => "/providers/rules",
-                "proxy-providers" => "/providers/proxies",
-                _ => "/version",
-            };
-            println!("{}", d.api("GET", path, None)?);
-        }
+        Action::Inspect { section } => println!("{}", d.inspect(&section)?),
         Action::Add {
             kind,
             name,

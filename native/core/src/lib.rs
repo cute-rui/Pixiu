@@ -625,7 +625,14 @@ mod tests {
             "enable: true\nnameserver-policy: {'+.mesh': 100.90.0.1}",
         )
         .unwrap();
-        let status = json!({"networks":["10.0.0.0/8","0.0.0.0/0","::/0"],"peers":{"details":[{"iceCandidateEndpoint":{"remote":"1.2.3.4:80"},"relayAddress":"rels://[2001:db8::3]:443"}]}});
+        p.add("http", "public", "example.org:3128", "", "").unwrap();
+        let status = json!({
+            "networks":["10.0.0.0/8","0.0.0.0/0","::/0"],
+            "peers":{"details":[
+                {"iceCandidateEndpoint":{"remote":"1.2.3.4:80"},"relayAddress":"rels://[2001:db8::3]:443"},
+                {"iceCandidateEndpoint":{"remote":"100.64.1.1:51820"},"relayAddress":"fd12::1"}
+            ]}
+        });
         let merge = |p: &Profile| {
             p.runtime(&status, "wt0", "127.0.0.1:9090", "token")
                 .unwrap()
@@ -635,12 +642,25 @@ mod tests {
         assert_eq!(p.0["dns"], r.0["dns"]);
         assert!(p.0["secret"].is_null());
         assert_eq!(r.0["proxies"][0]["interface-name"].as_str(), Some("wt0"));
+        assert!(r.0["proxies"][1]["interface-name"].is_null());
+        assert_eq!(r.0["tun"]["enable"].as_bool(), Some(false));
         assert_eq!(
-            r.0["tun"]["route-exclude-address"]
-                .as_sequence()
-                .unwrap()
-                .len(),
-            5
+            r.0["tun"]["route-exclude-address"],
+            as_yaml([
+                "100.64.0.0/10",
+                "fc00::/7",
+                "10.0.0.0/8",
+                "1.2.3.4/32",
+                "2001:db8::3/128"
+            ])
+        );
+        assert_eq!(
+            r.0["rules"],
+            as_yaml([
+                "IP-CIDR,1.2.3.4/32,DIRECT,no-resolve",
+                "IP-CIDR,2001:db8::3/128,DIRECT,no-resolve",
+                "MATCH,Pixiu"
+            ])
         );
         assert!(p.runtime(&status, "wt0", "0.0.0.0:9090", "").is_err());
         assert!(p.change("rules", "not-a-list").is_err());

@@ -5,6 +5,17 @@ export XDG_CONFIG_HOME="$RUNNER_TEMP/cli-smoke"
 mkdir -p "$XDG_CONFIG_HOME"
 export PATH="$RUNNER_TEMP/pixiu-distribution/package/Pixiu:$PATH"
 pixiu init --yes
+pixiu apply 2>"$RUNNER_TEMP/daemon-down"
+grep -q 'netbird daemon is not running' "$RUNNER_TEMP/daemon-down"
+grep -q 'MATCH,DIRECT' "$XDG_CONFIG_HOME/pixiu-native/config.yaml"
+# A guarded start must stop before it launches Mihomo.
+mkdir -p "$RUNNER_TEMP/wifi"
+printf '#!/bin/sh\necho yes:Guest\n' > "$RUNNER_TEMP/wifi/nmcli"
+chmod +x "$RUNNER_TEMP/wifi/nmcli"
+sed -i 's/^wifi_blacklist = .*/wifi_blacklist = ["Guest"]/' "$XDG_CONFIG_HOME/pixiu.toml"
+if PATH="$RUNNER_TEMP/wifi:$PATH" pixiu start; then pixiu stop; exit 1; fi
+pixiu status | grep -q stopped
+sed -i 's/^wifi_blacklist = .*/wifi_blacklist = []/' "$XDG_CONFIG_HOME/pixiu.toml"
 echo 'enable: false' | pixiu section tun --set
 echo 'test' | pixiu add ss West 127.0.0.1:20101 --user aes-128-gcm
 echo '' | pixiu add s5 Local 127.0.0.1:20102
