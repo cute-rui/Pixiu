@@ -43,6 +43,7 @@ pub fn session(s: State, id: String) -> AnyElement {
         ])
         .to_string();
         password.set(String::new());
+        dismiss_keyboard();
         pending.set(true);
         s.message.set(String::new());
         notice.set("正在验证服务器身份…".into());
@@ -124,6 +125,7 @@ pub fn session(s: State, id: String) -> AnyElement {
                     .into_element();
             }
             scroll()
+                .keyboard_taps(KeyboardTaps::Handled)
                 .flex_1()
                 .child(
                     card()

@@ -51,13 +51,16 @@ def check_scenes():
     else:
         raise RuntimeError("Expected a selectable launcher app")
     find("当前仅包含 1 个应用")
+    Path("native-android-catalog.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("保存当前", True)
     find("保存当前应用分流")
     entry = next(n for n in screen().iter("node") if n.get("class") == "android.widget.EditText")
     press(entry)
     time.sleep(0.5)
     adb("shell", "input", "text", "Work")
+    # A single tap must submit even while the soft keyboard is open.
     find("确认保存", True)
+    find("快捷情景")
     find("Work")
     find("全部", True)
     find("全部应用经过 VPN。切换模式可单独选择应用。")

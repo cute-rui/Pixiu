@@ -241,6 +241,9 @@ impl State {
                 return;
             }
         }
+        if PHONE && leave {
+            dismiss_keyboard();
+        }
         self.pending.set(Some(op));
         let from = self.page.get_untracked();
         let arg = arg.to_owned();

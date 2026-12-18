@@ -115,6 +115,7 @@ fn shell() -> impl IntoElement {
                         return ssh::session(s, id);
                     }
                     scroll()
+                        .keyboard_taps(KeyboardTaps::Handled)
                         .flex_1()
                         .child(
                             view()
