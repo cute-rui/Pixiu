@@ -15,6 +15,14 @@ Android 在“分流 → 应用分流”按名称或包名搜索应用，图标�
 
 Android 支持 VPN 快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需连接规则。“Wi-Fi 限制”记录需确认的网络，识别 SSID 可能需要系统定位权限。设备管理策略可能锁定部分操作。
 
+## 资源占用
+
+在“总览”的出口流量下方查看整机内存用量、总量和占用率。CPU 需要两次采样，约一秒后显示首次读数，随后约每四秒刷新。离开总览后停止采样。数据在本机读取，无需连接 VPN，无法获取的项目显示为“—”。
+
+桌面和 iOS 显示整机 CPU 和 Pixiu 进程的 CPU，Android 显示 Pixiu 进程的 CPU。百分比按全部可用逻辑核心计算。Pixiu 内存按桌面常驻内存、Android 按比例分摊的内存（PSS）和 iOS 物理内存足迹统计，不包含独立运行的服务或 VPN 扩展。iOS 整机已用内存按活跃页、锁定页和压缩页合计。
+
+在终端运行 `pixiu resources` 可查看整机 CPU 和内存。由 Pixiu 启动的 Mihomo 正在运行时，命令还会单列它的 CPU 和内存。
+
 ## 检查更新
 
 在“设置”顶部查看当前版本，点“检查更新”查询 GitHub Releases。发现新版后可点“下载更新”打开匹配当前平台和处理器的安装包。下载完成后请核对 SHA256SUMS 并手动安装。iOS 真机包仍需自行签名。
@@ -48,6 +56,7 @@ pixiu save work
 pixiu profiles
 pixiu restore work
 pixiu start
+pixiu resources
 pixiu select Pixiu West
 pixiu connections
 pixiu inspect rules

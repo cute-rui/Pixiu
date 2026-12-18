@@ -261,6 +261,7 @@ pub fn home(s: State) -> AnyElement {
                     })),
             ),
         )
+        .child(resources::panel())
         .child(card().child(dynamic(move || {
             let doc = Profile::parse(&s.profile.get()).ok();
             let mode = match doc.as_ref().and_then(|p| p.0["mode"].as_str()) {

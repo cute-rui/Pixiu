@@ -5,6 +5,10 @@ use nsh_testing::Headless;
 fn open_control_surfaces() {
     let mut app = Headless::start(EngineConfig::new(Root::of::<pixiu_ui::App>())).unwrap();
     app.wait_for("出口流量").unwrap();
+    app.wait_for("系统内存").unwrap();
+    app.wait_for("系统 CPU").unwrap();
+    app.wait_for_gone("采样中", std::time::Duration::from_secs(5))
+        .unwrap();
     for (button, title) in [
         ("出口", "添加节点"),
         ("分流", "转发模式"),
@@ -13,6 +17,11 @@ fn open_control_surfaces() {
     ] {
         app.press(&format!("role:button[{button}]")).unwrap();
         app.wait_for(title).unwrap();
+        if button == "总览" {
+            app.wait_for("系统内存").unwrap();
+            app.wait_for_gone("采样中", std::time::Duration::from_secs(5))
+                .unwrap();
+        }
         if button == "设置" {
             app.wait_for("role:button[检查更新]").unwrap();
             app.wait_for(pixiu_core::release::VERSION).unwrap();

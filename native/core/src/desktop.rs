@@ -419,6 +419,13 @@ impl Desktop {
             None => "stopped".into(),
         })
     }
+    pub fn resources(&self) -> Result<resources::Usage> {
+        let pid = self.process()?.map(|(_, pid)| pid.as_u32());
+        let mut monitor = resources::desktop::Monitor::default();
+        monitor.read(pid);
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(100));
+        Ok(monitor.read(pid))
+    }
     fn process(&self) -> Result<Option<(System, Pid)>> {
         let record = read(&self.dir.join("process.json"), "")?;
         if record.is_empty() {

@@ -40,6 +40,7 @@ mod apps;
 mod art;
 mod controls;
 mod dashboard;
+mod resources;
 mod settings;
 mod ssh;
 mod state;

@@ -97,6 +97,12 @@ if __name__ == "__main__":
     find("出口流量")
     adb("shell","input","swipe",150,490,150,170,350)
     find("全部直连")
+    find("系统内存")
+    find("Pixiu CPU")
+    readings = [node.get(k, "") for node in screen().iter("node") for k in ("text", "content-desc")]
+    if not any("GiB" in s and "MiB" in s for s in readings) or sum("%" in s for s in readings) < 2:
+        raise RuntimeError("Missing RAM or CPU readings on the dashboard")
+    Path("native-android-resources.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("分流", True)
     find("转发模式")
     Path("native-android-policy.png").write_bytes(adb("exec-out", "screencap", "-p"))

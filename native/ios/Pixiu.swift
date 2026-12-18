@@ -3,6 +3,46 @@ import SwiftUI
 import NetworkExtension
 import SafariServices
 import CoreLocation
+import Darwin
+
+// Mach counts integer_t words, including the padding in the supplied structure.
+private func readStats<T>(_ sample: inout T,
+                          _ read: (UnsafeMutablePointer<integer_t>, inout mach_msg_type_number_t) -> kern_return_t) -> Bool {
+    let words = MemoryLayout<T>.stride / MemoryLayout<integer_t>.stride
+    var count = mach_msg_type_number_t(words)
+    return withUnsafeMutablePointer(to: &sample) { ptr in
+        ptr.withMemoryRebound(to: integer_t.self, capacity: words) { read($0, &count) == KERN_SUCCESS }
+    }
+}
+
+private func resourceSample() -> [String: Any] {
+    let process = ProcessInfo.processInfo
+    var result: [String: Any] = [
+        "cores": process.activeProcessorCount, "total": process.physicalMemory,
+        "uptimeMs": UInt64(process.systemUptime * 1000),
+        "processMs": clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) / 1_000_000
+    ]
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var vm = vm_statistics64_data_t()
+    if readStats(&vm, { host_statistics64(host, HOST_VM_INFO64, $0, &$1) }) {
+        let pages = UInt64(vm.active_count) + UInt64(vm.wire_count) + UInt64(vm.compressor_page_count)
+        result["used"] = pages * UInt64(getpagesize())
+    }
+    var cpu = host_cpu_load_info_data_t()
+    if readStats(&cpu, { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &$1) }) {
+        let (user, system, idle, nice) = cpu.cpu_ticks
+        let busy = UInt64(user) + UInt64(system) + UInt64(nice)
+        result["busyTicks"] = busy
+        result["totalTicks"] = busy + UInt64(idle)
+    }
+    var task = task_vm_info_data_t()
+    if readStats(&task, { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &$1) }) {
+        result["processBytes"] = task.phys_footprint
+    }
+    return result
+}
+
 // NSH invokes the callback on its engine thread. Copy the JSON before returning.
 private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: UnsafeMutableRawPointer) {
     let request = String(cString: json)
@@ -42,6 +82,8 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             if vm.mdmRestrictions.features.disableNetworks &&
                 ["store","apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
             switch op {
+            case "resources":
+                reply(resourceSample())
             case "profiles","switch-profile","add-profile","remove-profile","logout-profile","rename-profile":
                 guard !vm.mdmRestrictions.features.disableProfiles else {reply(nil);return}
                 let manager = ProfileManager.shared

@@ -15,6 +15,10 @@ chmod +x "$RUNNER_TEMP/wifi/nmcli"
 sed -i 's/^wifi_blacklist = .*/wifi_blacklist = ["Guest"]/' "$XDG_CONFIG_HOME/pixiu.toml"
 if PATH="$RUNNER_TEMP/wifi:$PATH" pixiu start; then pixiu stop; exit 1; fi
 pixiu status | grep -q stopped
+usage=$(pixiu resources)
+grep -Eq '^System CPU +[<0-9.]+%' <<<"$usage"
+grep -Eq '^System RAM +[0-9.]+ / [0-9.]+ GiB' <<<"$usage"
+if grep -q Mihomo <<<"$usage"; then exit 1; fi
 sed -i 's/^wifi_blacklist = .*/wifi_blacklist = []/' "$XDG_CONFIG_HOME/pixiu.toml"
 echo 'enable: false' | pixiu section tun --set
 echo 'test' | pixiu add ss West 127.0.0.1:20101 --user aes-128-gcm
@@ -28,6 +32,9 @@ trap 'pixiu stop' EXIT
 echo "Check process identity, live controls and reload"
 pixiu start
 pixiu status | grep -q running
+usage=$(pixiu resources)
+grep -Eq '^Mihomo CPU +[<0-9.]+%' <<<"$usage"
+grep -Eq '^Mihomo RAM +[0-9.]+ MiB' <<<"$usage"
 pixiu select Pixiu Local
 pixiu connections | grep -q downloadTotal
 pixiu inspect version | grep -q 1.19.32

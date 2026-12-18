@@ -1,6 +1,7 @@
 package io.netbird.client;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.*;
 import android.os.Bundle;
@@ -170,6 +171,17 @@ public final class PixiuActivity extends Activity {
 
     private Object request(String op,String arg) throws Exception {
         var result=new JSONObject();
+        if (op.equals("resources")) {
+            var ram = new ActivityManager.MemoryInfo();
+            getSystemService(ActivityManager.class).getMemoryInfo(ram);
+            // PSS includes native allocations and apportions shared pages.
+            // Only the app's CPU time is available without privileged access.
+            return result.put("total", ram.totalMem).put("used", ram.totalMem - ram.availMem)
+                .put("processBytes", android.os.Debug.getPss() * 1024L)
+                .put("cores", Runtime.getRuntime().availableProcessors())
+                .put("processMs", android.os.Process.getElapsedCpuTime())
+                .put("uptimeMs", android.os.SystemClock.uptimeMillis());
+        }
         var prefs=new Preferences(this);
         var store=getSharedPreferences("pixiu.native",MODE_PRIVATE);
         var service=vpn;

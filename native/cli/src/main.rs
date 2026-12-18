@@ -33,6 +33,8 @@ enum Action {
         yes: bool,
     },
     Status,
+    /// Sample system CPU and RAM, plus the managed Mihomo process when running.
+    Resources,
     Stop,
     Restart {
         #[arg(long)]
@@ -176,6 +178,24 @@ fn main() -> Result<()> {
         }
         Action::Start { yes } => println!("{}", d.start(yes)?),
         Action::Status => println!("{}", d.status()?),
+        Action::Resources => {
+            use pixiu_core::resources::{mib, percent};
+            let usage = d.resources()?;
+            println!(
+                "System CPU   {} ({} cores)",
+                percent(usage.cpu),
+                usage.cores
+            );
+            println!(
+                "System RAM   {} ({})",
+                usage.memory(),
+                percent(usage.memory_percent())
+            );
+            if usage.process_bytes.is_some() {
+                println!("Mihomo CPU   {}", percent(usage.process_cpu));
+                println!("Mihomo RAM   {}", mib(usage.process_bytes));
+            }
+        }
         Action::Stop => d.stop()?,
         Action::Restart { yes } => {
             d.check_wifi(yes)?;
@@ -315,6 +335,7 @@ fn arguments() {
     Args::command().debug_assert();
     for args in [
         "start --yes",
+        "resources",
         "proxy unset",
         "cron enable",
         "completions fish",
