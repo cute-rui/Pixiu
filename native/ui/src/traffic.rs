@@ -11,7 +11,7 @@ pub fn page(s: State, page: Page) -> AnyElement {
                     .child(row(
                         "dns",
                         "发现订阅",
-                        "查询当前账户管理域名的 SRV 记录",
+                        "查询管理域名的 SRV 记录",
                         icon("refresh", TEAL, 18.),
                         move || s.call("discover", ""),
                     ))
