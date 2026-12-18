@@ -2,6 +2,7 @@
 import SwiftUI
 import NetworkExtension
 import SafariServices
+import CoreLocation
 // NSH invokes the callback on its engine thread. Copy the JSON before returning.
 private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: UnsafeMutableRawPointer) {
     let request = String(cString: json)
@@ -28,6 +29,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         var app: UnsafeMutableRawPointer?
         let vm: ViewModel
         private var selected = ""
+        private let location=CLLocationManager()
         private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pixiu-native.yaml")
         private var yaml: String { (try? String(contentsOf: file,encoding: .utf8)) ?? "" }
 
@@ -79,8 +81,24 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     self.vm.reloadConfiguration()
                     reply(["message":"管理服务器已保存"])
                 }
-            case "toggle","preferences","psk":
-                guard !vm.mdmRestrictions.features.disableUpdateSettings else {reply(nil);return}
+            case "toggle","preferences","psk","demand-wifi","demand-cell","demand-add","demand-drop":
+                guard !vm.mdmRestrictions.features.disableUpdateSettings, !vm.mdmRestrictions.mdm.hidesAdvancedView else {reply(nil);return}
+                if op.hasPrefix("demand-") {
+                    guard !vm.mdmRestrictions.mdm.disableAutoConnect else {reply(nil);return}
+                    switch op {
+                    case "demand-wifi":
+                        guard let value=WiFiOnDemandPolicy(rawValue:arg) else {reply(nil);return}
+                        vm.onDemandWiFiPolicy=value
+                    case "demand-cell":
+                        guard let value=CellularOnDemandPolicy(rawValue:arg) else {reply(nil);return}
+                        vm.onDemandCellularPolicy=value
+                    case "demand-add":
+                        if location.authorizationStatus == .notDetermined {location.requestWhenInUseAuthorization()}
+                        vm.addOnDemandWiFiNetwork(arg)
+                    default: vm.onDemandWiFiNetworks.removeAll {$0==arg}
+                    }
+                    vm.saveOnDemandSettings()
+                }
                 if op=="psk" {
                     vm.presharedKey=arg
                     if arg.isEmpty {vm.removePreSharedKey()} else {vm.updatePreSharedKey()}
@@ -105,10 +123,13 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 }
                 reply(["preferences":["relay":vm.getForcedRelayConnectionEnabled(), "trace":vm.traceLogsEnabled,
                     "rosen":vm.getRosenpassEnabled(), "permissive":vm.getRosenpassPermissive(), "ipv6":vm.disableIPv6,
-                    "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()]])
+                    "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()],
+                       "cellularPolicy":vm.onDemandCellularPolicy.rawValue,"wifiPolicy":vm.onDemandWiFiPolicy.rawValue,
+                       "ssids":vm.onDemandWiFiNetworks])
             case "up": vm.connect(); reply(["message":"已请求连接"])
             case "down": vm.close(); reply(["message":"已请求断开"])
             case "wifi":
+                if !arg.isEmpty && location.authorizationStatus == .notDetermined {location.requestWhenInUseAuthorization()}
                 UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)?.set(arg,forKey:GlobalConstants.keyWifiBlacklist)
                 reply(["wifi":arg,"message":"已保存"])
             case "load","status":

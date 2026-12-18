@@ -357,6 +357,7 @@ pub fn peer(s: State, id: &str) -> AnyElement {
             .child(info("已接收", bytes(&p["transferReceived"])))
             .child(info("已发送", bytes(&p["transferSent"])))
             .child(info("最后握手", shown(&p["lastWireguardHandshake"])))
+            .child(ANDROID.then(|| link(s, Ssh(id.clone()), "SSH 终端", "通过 NetBird 连接")))
             .into_element()
     })
     .into_element()

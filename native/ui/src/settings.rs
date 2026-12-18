@@ -204,10 +204,16 @@ pub fn page(s: State, p: Page) -> AnyElement {
                         })
                         .collect::<Vec<_>>(),
                     )
+                    .child(cfg!(target_os = "ios").then(|| {
+                        view()
+                            .child(link(s, Demand, "按需规则", "Wi-Fi 与蜂窝网络"))
+                            .child(line())
+                    }))
                     .child(link(s, Secret, "预共享密钥", "修改或移除"))
             }))
             .child(note("部分选项由管理员控制。更改后请重新连接。"))
             .into_element(),
+        Demand => demand(s),
         Apps => apps(s),
         Wifi => wifi(s),
         Activity => activity(s),
@@ -634,5 +640,85 @@ fn diagnostics(s: State) -> AnyElement {
                 .text_size(px(13.))
                 .selectable(true),
         )
+        .into_element()
+}
+
+fn demand(s: State) -> AnyElement {
+    let ssid = signal(String::new());
+    view()
+        .gap_4()
+        .child(title("蜂窝网络"))
+        .child(dynamic(move || {
+            let data = s.data.get();
+            segment(
+                [
+                    ("总是连接", "always"),
+                    ("断开", "never"),
+                    ("保持现状", "doNothing"),
+                ]
+                .into_iter()
+                .map(|(label, k)| {
+                    (
+                        label,
+                        data["cellularPolicy"] == k,
+                        Box::new(move || s.call("demand-cell", k)) as Box<dyn Fn()>,
+                    )
+                })
+                .collect(),
+            )
+        }))
+        .child(title("Wi-Fi"))
+        .child(dynamic(move || {
+            let data = s.data.get();
+            card().children(
+                [
+                    ("总是连接", "always"),
+                    ("仅在列表内连接", "onlyOn"),
+                    ("列表内不连接", "exceptOn"),
+                    ("断开", "never"),
+                    ("保持现状", "doNothing"),
+                ]
+                .into_iter()
+                .map(|(label, k)| {
+                    row(
+                        "wifi",
+                        label,
+                        "",
+                        if data["wifiPolicy"] == k {
+                            icon("ok", TEAL, 18.)
+                        } else {
+                            view().into_element()
+                        },
+                        move || s.call("demand-wifi", k),
+                    )
+                }),
+            )
+        }))
+        .child(dynamic(move || {
+            let data = s.data.get();
+            (data["wifiPolicy"] == "onlyOn" || data["wifiPolicy"] == "exceptOn").then(|| {
+                card()
+                    .p_4()
+                    .gap_3()
+                    .child(field(ssid, "Wi-Fi 名称", false))
+                    .child(action("加入列表", true, move || {
+                        let v = ssid.get_untracked();
+                        if !v.trim().is_empty() {
+                            s.call("demand-add", v.trim());
+                            ssid.set(String::new());
+                        }
+                    }))
+                    .children(data["ssids"].as_array().into_iter().flatten().map(|v| {
+                        let name = shown(v);
+                        row(
+                            "wifi",
+                            name.clone(),
+                            "点按移除",
+                            icon("x", MUTED, 17.),
+                            move || s.call("demand-drop", &name),
+                        )
+                    }))
+            })
+        }))
         .into_element()
 }

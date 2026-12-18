@@ -5,6 +5,7 @@ pub enum Page {
     Home,
     Devices,
     Peer(String),
+    Ssh(String),
     Routes,
     Nodes,
     Import,
@@ -22,6 +23,7 @@ pub enum Page {
     Account(String, String),
     Server,
     Preferences,
+    Demand,
     Wifi,
     Apps,
     Diagnostics,
@@ -36,6 +38,7 @@ impl Page {
         match self {
             Home => ("总览", "home"),
             Devices => ("内网", "mesh"),
+            Ssh(_) => ("SSH 终端", "code"),
             Peer(_) => ("设备详情", "computer"),
             Routes => ("网络路由", "route"),
             Nodes => ("出口", "world"),
@@ -60,6 +63,7 @@ impl Page {
             AddProfile => ("添加账户", "plus"),
             Account(..) => ("账户详情", "user"),
             Server => ("管理服务器", "nodes"),
+            Demand => ("按需规则", "wifi"),
             Preferences => ("连接偏好", "settings"),
             Wifi => ("Wi-Fi 限制", "wifi"),
             Apps => ("应用分流", "computer"),
@@ -74,7 +78,7 @@ impl Page {
     pub fn section(&self, side: bool) -> Page {
         match self {
             Home => Home,
-            Devices | Peer(_) | Routes => Devices,
+            Devices | Ssh(_) | Peer(_) | Routes => Devices,
             Nodes | Import | AddNode(_) | Saved | SaveAs => Nodes,
             Policy | Dns | NewRule | Editor(_) | Advanced | Apps | Providers(_) => Policy,
             Activity | Logs if side => self.clone(),
@@ -162,6 +166,11 @@ impl State {
         }
     }
     fn show(self, page: Page) {
+        if matches!(self.page.get_untracked(), Ssh(_)) {
+            spawn(async {
+                let _ = port::execute("ssh-end", "").await;
+            });
+        }
         self.query.set(String::new());
         self.message.set(String::new());
         self.output.set(String::new());
@@ -178,7 +187,7 @@ impl State {
             Activity => self.call("connections", ""),
             Logs => self.call("logs", ""),
             Profiles => self.call("profiles", ""),
-            Preferences => self.call("preferences", ""),
+            Preferences | Demand => self.call("preferences", ""),
             Saved => self.call("list-profiles", ""),
             Apps => self.call("apps", ""),
             Providers(op) => self.call(op, ""),

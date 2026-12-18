@@ -8,7 +8,8 @@ publish.workspace = true
 pixiu-core.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-nsh-base = { version = "=0.10.0", default-features = false }
+nsh-base = { version = "=0.10.0", default-features = false, features = ["term"] }
+base64 = "0.22"
 nsh-core = { version = "=0.10.0", features = ["svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

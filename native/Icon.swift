@@ -1,14 +1,13 @@
 // Draw the same mark as the NSH header and Android launcher at each native scale.
-import AppKit
+import Foundation
+import CoreGraphics
+import ImageIO
 let mac = CommandLine.arguments[1] == "mac"
 let root = URL(fileURLWithPath: CommandLine.arguments[2])
 func draw(_ size: Int, _ file: URL) throws {
-    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
-        bitsPerSample: 8, samplesPerPixel: mac ? 4 : 3, hasAlpha: mac, isPlanar: false,
-        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)!
-    let ctx = NSGraphicsContext.current!.cgContext
+    let alpha: CGImageAlphaInfo = mac ? .premultipliedLast : .noneSkipLast
+    let ctx = CGContext(data:nil, width:size, height:size, bitsPerComponent:8, bytesPerRow:size*4,
+                        space:CGColorSpaceCreateDeviceRGB(), bitmapInfo:alpha.rawValue)!
     ctx.translateBy(x:0,y:CGFloat(size))
     let scale = CGFloat(size)/64
     ctx.scaleBy(x:scale,y:-scale)
@@ -28,8 +27,9 @@ func draw(_ size: Int, _ file: URL) throws {
     ctx.closePath()
     ctx.fillPath()
     ctx.fill(CGRect(x:18,y:30,width:9,height:21))
-    NSGraphicsContext.restoreGraphicsState()
-    try bitmap.representation(using:.png, properties:[:])!.write(to:file)
+    let destination=CGImageDestinationCreateWithURL(file as CFURL,"public.png" as CFString,1,nil)!
+    CGImageDestinationAddImage(destination,ctx.makeImage()!,nil)
+    precondition(CGImageDestinationFinalize(destination))
 }
 if mac {
     let dir=FileManager.default.temporaryDirectory.appendingPathComponent("Pixiu.iconset")

@@ -36,6 +36,7 @@ mod art;
 mod controls;
 mod dashboard;
 mod settings;
+mod ssh;
 mod state;
 mod traffic;
 use Page::*;
@@ -102,22 +103,28 @@ fn shell() -> impl IntoElement {
                 }))
                 .child(dynamic(move || {
                     let page = s.page.get();
-                    scroll().flex_1().child(
-                        view()
-                            .p_4()
-                            .gap_4()
-                            .pb_6()
-                            .style_when(wide, |v| v.px_8().pb_8().pt_4().gap_5())
-                            .child(match page {
-                                Home => dashboard::home(s),
-                                Devices => dashboard::devices(s),
-                                Routes => dashboard::routes(s),
-                                Peer(ref id) => dashboard::peer(s, id),
-                                Nodes | AddNode(_) | Import | Policy | Dns | NewRule
-                                | Editor(_) | Saved | SaveAs => traffic::page(s, page),
-                                _ => settings::page(s, page),
-                            }),
-                    )
+                    if let Ssh(id) = page {
+                        return ssh::session(s, id);
+                    }
+                    scroll()
+                        .flex_1()
+                        .child(
+                            view()
+                                .p_4()
+                                .gap_4()
+                                .pb_6()
+                                .style_when(wide, |v| v.px_8().pb_8().pt_4().gap_5())
+                                .child(match page {
+                                    Home => dashboard::home(s),
+                                    Devices => dashboard::devices(s),
+                                    Routes => dashboard::routes(s),
+                                    Peer(ref id) => dashboard::peer(s, id),
+                                    Nodes | AddNode(_) | Import | Policy | Dns | NewRule
+                                    | Editor(_) | Saved | SaveAs => traffic::page(s, page),
+                                    _ => settings::page(s, page),
+                                }),
+                        )
+                        .into_element()
                 })),
         )
         .child(dynamic(move || (!wide()).then(|| navigation(s, false))))

@@ -272,6 +272,22 @@ impl Desktop {
         Ok(String::from_utf8(out.stdout)?.trim().to_owned())
     }
     pub fn nb_status(&self) -> Result<Json> {
+        // The stock CLI waits ten seconds for an absent daemon. Keep first
+        // launch and standalone proxy operations responsive. Custom binaries
+        // and daemon addresses still use upstream discovery.
+        #[cfg(unix)]
+        if self.settings.netbird_binary == "netbird"
+            && std::env::var_os("NB_DAEMON_ADDR").is_none()
+            && std::env::var_os("NETBIRD_DAEMON_ADDR").is_none()
+            && !Path::new("/var/run/netbird.sock").exists()
+            && !fs::read_dir("/var/run/netbird")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "sock"))
+        {
+            bail!("NetBird 服务未启动");
+        }
         Ok(serde_json::from_str(&self.netbird(&["status", "--json"])?)?)
     }
     /// Use the management host reported by the daemon. Only show a candidate;

@@ -29,6 +29,19 @@ public final class PixiuActivity extends Activity {
     private static final int CONSENT = 21;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private NshView surface;
+    private final PeerShell terminal = new PeerShell();
+    private final URLOpener sshLogin = new URLOpener() {
+        public void onLoginSuccess() {}
+        public void open(String url,String code) {
+            Uri uri=Uri.parse(url);
+            if (!"https".equals(uri.getScheme()))return;
+            runOnUiThread(() -> {
+                if(code!=null && !code.isEmpty())toast("SSH 设备代码  "+code);
+                try {startActivity(new Intent(Intent.ACTION_VIEW,uri));}
+                catch (ActivityNotFoundException e) {toast("请安装浏览器以登录");}
+            });
+        }
+    };
     private volatile VPNService.MyLocalBinder vpn;
     private boolean bound;
     private volatile String ip = "", fqdn = "", state = "未连接";
@@ -105,7 +118,8 @@ public final class PixiuActivity extends Activity {
     @Override protected void onDestroy() {
         if (vpn!=null) vpn.removeConnectionStateListener();
         if (bound) unbindService(binding);
-        worker.shutdownNow();
+        worker.execute(terminal::disconnect);
+        worker.shutdown();
         surface.destroy();
         super.onDestroy();
     }
@@ -151,6 +165,8 @@ public final class PixiuActivity extends Activity {
         if (policy.features.disableNetworks &&
                 (op.endsWith("route")||op.equals("routes")||op.equals("store")||op.equals("apply")||op.equals("select")||op.equals("settings")))
             throw new SecurityException();
+        if(op.startsWith("ssh-")) return terminal.request(this,service,sshLogin,op,arg);
+        if(op.equals("down")||op.equals("switch-profile")||op.equals("logout-profile")) terminal.disconnect();
         switch(op) {
             case "fetch": return fetch(arg);
             case "store":
