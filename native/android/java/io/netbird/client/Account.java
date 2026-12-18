@@ -33,8 +33,17 @@ final class Account {
                 default: throw new IllegalArgumentException();
             }
             var list=new JSONArray();
-            for(var p:profiles.listProfiles())
-                list.put(new JSONObject().put("id",p.getID()).put("name",p.getName()).put("active",p.isActive()));
+            for(var p:profiles.listProfiles()) {
+                var row=new JSONObject().put("id",p.getID()).put("name",p.getName()).put("active",p.isActive());
+                try {
+                    var cfg=MDMBridge.openPreferences(context,profiles.getConfigPath(p.getID()));
+                    row.put("address",cfg.getManagementURL());
+                } catch(Exception unreadable) {
+                    // Allow switching away from or removing an unreadable profile.
+                    row.put("address","");
+                }
+                list.put(row);
+            }
             return result.put("profiles",list);
         }
         if(op.startsWith("apps")) {
@@ -43,6 +52,12 @@ final class Account {
         }
         String path=profiles.getActiveConfigPath();
         var cfg=MDMBridge.openPreferences(context,path);
+        if (op.equals("server-info")) {
+            return result.put("management",new JSONObject()
+                .put("account",profiles.getActiveProfile().getName())
+                .put("address",cfg.getManagementURL())
+                .put("managed",policy.features.disableUpdateSettings || policy.mdm.managesManagementURL()));
+        }
         if (op.equals("server")) {
             if (policy.features.disableUpdateSettings || policy.mdm.managesManagementURL()) throw new SecurityException();
             if (service==null || service.isRunning()) throw new IllegalStateException();
@@ -61,8 +76,10 @@ final class Account {
             service.syncPixiuSubscription(SrvAdoption.AUTO,null);
             return result.put("message","管理服务器已保存");
         }
-        if(policy.features.disableUpdateSettings || policy.mdm.hidesAdvancedView()) throw new SecurityException();
+        if(policy.mdm.hidesAdvancedView()) throw new SecurityException();
         if(op.equals("toggle")||op.equals("psk")) {
+            if (policy.features.disableUpdateSettings || (op.equals("psk") && policy.mdm.preSharedKey))
+                throw new SecurityException();
             String option=op.equals("psk")?"psk":arg;
             switch(option) {
                 case "psk": cfg.setPreSharedKey(arg); break;
@@ -79,6 +96,7 @@ final class Account {
                 case "jobs": cfg.setRemoteJobsAllowed(!cfg.getRemoteJobsAllowed()); break;
                 case "inbound": cfg.setBlockInbound(!cfg.getBlockInbound()); break;
                 case "dns": cfg.setDisableDNS(!cfg.getDisableDNS()); break;
+                case "firewall": cfg.setDisableFirewall(!cfg.getDisableFirewall()); break;
                 case "clientRoutes": cfg.setDisableClientRoutes(!cfg.getDisableClientRoutes()); break;
                 case "serverRoutes": cfg.setDisableServerRoutes(!cfg.getDisableServerRoutes()); break;
                 case "ssh": cfg.setServerSSHAllowed(!cfg.getServerSSHAllowed()); break;
@@ -88,7 +106,9 @@ final class Account {
             if (!option.equals("relay")&&!option.equals("trace")) cfg.commit();
             result.put("message","已保存，重连后生效");
         } else if (!op.equals("preferences")) throw new IllegalArgumentException();
-        return result.put("preferences",new JSONObject()
+        return result.put("readOnly",policy.features.disableUpdateSettings)
+            .put("pskManaged",policy.mdm.preSharedKey).put("preferences",new JSONObject()
+            .put("hasPsk",cfg.hasPreSharedKey()).put("firewall",cfg.getDisableFirewall())
             .put("relay",prefs.isConnectionForceRelayed()).put("trace",prefs.isTraceLogEnabled())
             .put("rosen",cfg.getRosenpassEnabled()).put("permissive",cfg.getRosenpassPermissive())
             .put("ipv6",cfg.getDisableIPv6()).put("jobs",cfg.getRemoteJobsAllowed()).put("inbound",cfg.getBlockInbound())

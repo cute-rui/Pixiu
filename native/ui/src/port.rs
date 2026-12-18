@@ -40,6 +40,42 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
+// Read from the active daemon profile, including while disconnected. Only
+// pass displayable fields to the shell, never the full configuration dump.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn desktop_preferences(config: &Value) -> Value {
+    let managed = config["mDMManagedFields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|key| key == "managementURL" || key == "disableUpdateSettings");
+    let mut prefs = json!({});
+    for (key, field) in [
+        ("rosen", "rosenpassEnabled"),
+        ("permissive", "rosenpassPermissive"),
+        ("ipv6", "disableIpv6"),
+        ("dns", "disableDns"),
+        ("inbound", "blockInbound"),
+        ("clientRoutes", "disableClientRoutes"),
+        ("serverRoutes", "disableServerRoutes"),
+        ("ssh", "serverSSHAllowed"),
+        ("sftp", "enableSSHSFTP"),
+        ("jobs", "remoteJobsAllowed"),
+        ("auto", "disableAutoConnect"),
+        ("lan", "blockLanAccess"),
+        ("monitor", "networkMonitor"),
+    ] {
+        if let Some(enabled) = config[field].as_bool() {
+            prefs[key] = enabled.into();
+        }
+    }
+    if let Some(key) = config["preSharedKey"].as_str() {
+        prefs["hasPsk"] = (!key.is_empty()).into();
+    }
+    json!({"management":{"address":config["managementUrl"],"managed":managed},
+           "preferences":prefs,"readOnly":true})
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
     use anyhow::{Context, bail};
@@ -206,6 +242,34 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
         }
         "details" => nb(&["status", "--detail"])?,
         "extend" => nb(&["login", "--extend"])?,
+        "server-info" | "preferences" => {
+            let raw = nb(&["debug", "config"]).ok();
+            let config = raw
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(Value::Null);
+            let mut result = desktop_preferences(&config);
+            if op == "preferences" {
+                if result["preferences"]
+                    .as_object()
+                    .is_none_or(|p| p.is_empty())
+                {
+                    bail!("无法读取连接偏好，请检查 NetBird 服务和版本");
+                }
+            } else if result["management"]["address"]
+                .as_str()
+                .is_none_or(str::is_empty)
+            {
+                // Earlier NetBird CLIs only report the address in status.
+                let status = d.nb_status().unwrap_or_default();
+                let url = status["management"]["url"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .context("无法读取管理服务器，请检查 NetBird 服务")?;
+                result["management"]["address"] = url.into();
+            }
+            return Ok(result);
+        }
         "server" => {
             let [url, key]: [String; 2] = serde_json::from_str(arg)?;
             d.login(&url, &key)?;
@@ -479,6 +543,26 @@ fn routes(raw: &str) -> Vec<Value> {
         }
     }
     items
+}
+
+#[test]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn daemon_settings_do_not_expose_the_raw_config() {
+    let view = desktop_preferences(&json!({
+        "managementUrl": "https://mesh.example.org:8443/team",
+        "disableDns": true, "disableIpv6": false, "serverSSHAllowed": false,
+        "preSharedKey": "not-for-display", "configFile": "private-path",
+        "mDMManagedFields": ["managementURL"]
+    }));
+    assert_eq!(
+        view,
+        json!({
+            "management": {"address":"https://mesh.example.org:8443/team","managed":true},
+            "readOnly":true,
+            "preferences":{"dns":true, "ipv6":false, "ssh":false, "hasPsk":true}
+        })
+    );
+    assert!(desktop_preferences(&Value::Null)["management"]["address"].is_null());
 }
 
 #[test]

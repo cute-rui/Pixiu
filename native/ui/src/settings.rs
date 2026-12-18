@@ -52,6 +52,60 @@ fn updates(s: State) -> AnyElement {
         .into_element()
 }
 
+fn management_server(s: State, current: &Value) -> AnyElement {
+    // Mount the editor only after the active account has been read. A pending
+    // request or an unreadable file must never offer to save a default URL.
+    let Some(address) = current["address"].as_str().filter(|v| !v.trim().is_empty()) else {
+        return if s.pending.get().is_some() {
+            card().p_5().child(note("正在读取当前账户…")).into_element()
+        } else {
+            card()
+                .p_5()
+                .gap_3()
+                .child(title("暂时无法读取管理服务器"))
+                .child(note("请检查当前账户与 NetBird 服务。原有设置已保留。"))
+                .child(action("重新读取", false, move || s.refresh()))
+                .into_element()
+        };
+    };
+    let panel = card().p_5().gap_4().child(
+        current["account"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(|name| info("当前账户", name.to_owned())),
+    );
+    if current["managed"] == true {
+        return panel
+            .child(info("管理服务器", address.to_owned()))
+            .child(note("此地址由管理员管理。"))
+            .into_element();
+    }
+    let url = signal(address.to_owned());
+    let key = signal(String::new());
+    panel
+        .child(form(url, "管理服务器", "https://", false))
+        .child(form(key, "设置密钥", "留空使用浏览器登录", true))
+        .child(note("更换服务器前请断开连接。设置密钥只用于本次注册。"))
+        .child(action(
+            if PHONE { "保存服务器" } else { "登录" },
+            true,
+            move || {
+                let server = url.get_untracked();
+                if s.connected() {
+                    s.fail("请先断开内网连接");
+                    return;
+                }
+                if !server.starts_with("https://") && !server.starts_with("http://") {
+                    s.fail("请输入完整的服务器地址");
+                    return;
+                }
+                s.submit("server", &json!([server, key.get_untracked()]).to_string());
+                key.set(String::new());
+            },
+        ))
+        .into_element()
+}
+
 pub fn page(s: State, p: Page) -> AnyElement {
     match p {
         Settings => view()
@@ -61,15 +115,14 @@ pub fn page(s: State, p: Page) -> AnyElement {
                 card()
                     .child(link(s, Profiles, "网络账户", "管理个人和工作网络"))
                     .child(line())
-                    .child(link(s, Server, "管理服务器", "连接到自建的 NetBird 服务"))
-                    .child(PHONE.then(|| {
-                        view().child(line()).child(link(
-                            s,
-                            Preferences,
-                            "连接偏好",
-                            "安全、网络与高级选项",
-                        ))
-                    }))
+                    .child(link(
+                        s,
+                        Server,
+                        "管理服务器",
+                        "查看当前账户的服务器和登录方式",
+                    ))
+                    .child(line())
+                    .child(link(s, Preferences, "连接偏好", "安全、网络与高级选项"))
                     .child(line())
                     .child(link(s, Wifi, "Wi-Fi 限制", "管理连接例外")),
             )
@@ -99,17 +152,17 @@ pub fn page(s: State, p: Page) -> AnyElement {
                         let name = shown(&v["name"]);
                         let id = shown(&v["id"]);
                         let active = v["active"] == true;
+                        let status = if active {
+                            "当前使用"
+                        } else {
+                            "切换或管理"
+                        };
+                        let detail = match v["address"].as_str().filter(|s| !s.is_empty()) {
+                            Some(address) => format!("{status} · {address}"),
+                            None => status.to_owned(),
+                        };
                         view()
-                            .child(link(
-                                s,
-                                Account(id, name.clone()),
-                                name,
-                                if active {
-                                    "当前使用"
-                                } else {
-                                    "切换或管理"
-                                },
-                            ))
+                            .child(link(s, Account(id, name.clone()), name, detail))
                             .child(line())
                     }))
             }))
@@ -166,34 +219,7 @@ pub fn page(s: State, p: Page) -> AnyElement {
                 }))
                 .into_element()
         }
-        Server => {
-            let url = signal("https://api.netbird.io:443".to_string());
-            let key = signal(String::new());
-            card()
-                .p_5()
-                .gap_4()
-                .child(form(url, "管理服务器", "https://", false))
-                .child(form(key, "设置密钥", "留空使用浏览器登录", true))
-                .child(note("更换服务器前请断开连接。设置密钥只用于本次注册。"))
-                .child(action(
-                    if PHONE { "保存服务器" } else { "登录" },
-                    true,
-                    move || {
-                        let server = url.get_untracked();
-                        if s.connected() {
-                            s.fail("请先断开内网连接");
-                            return;
-                        }
-                        if !server.starts_with("https://") && !server.starts_with("http://") {
-                            s.fail("请输入完整的服务器地址");
-                            return;
-                        }
-                        s.submit("server", &json!([server, key.get_untracked()]).to_string());
-                        key.set(String::new());
-                    },
-                ))
-                .into_element()
-        }
+        Server => dynamic(move || management_server(s, &s.data.get()["management"])).into_element(),
         Secret => {
             let key = signal(String::new());
             card()
@@ -217,16 +243,24 @@ pub fn page(s: State, p: Page) -> AnyElement {
             .child(dynamic(move || {
                 let data = s.data.get();
                 let prefs = &data["preferences"];
+                if !prefs.is_object() {
+                    return view().into_element();
+                }
+                let read_only = data["readOnly"] == true || !PHONE;
                 card()
                     .children(
                         [
+                            ("auto", "停用自动连接"),
+                            ("monitor", "监测网络变化"),
                             ("relay", "强制中继"),
                             ("onDemand", "按需连接"),
                             ("rosen", "Rosenpass 加密"),
                             ("permissive", "兼容未启用 Rosenpass 的设备"),
                             ("ipv6", "停用 IPv6"),
                             ("dns", "停用内网 DNS"),
+                            ("firewall", "停用防火墙"),
                             ("inbound", "拦截入站连接"),
+                            ("lan", "阻止局域网访问"),
                             ("clientRoutes", "停用客户端路由"),
                             ("serverRoutes", "停用服务端路由"),
                             ("ssh", "允许 SSH 服务"),
@@ -237,24 +271,50 @@ pub fn page(s: State, p: Page) -> AnyElement {
                         .into_iter()
                         .filter_map(|(key, label)| {
                             let on = prefs[key].as_bool()?;
+                            if read_only {
+                                return Some(
+                                    view()
+                                        .child(setting_status(
+                                            label,
+                                            if on { "已开启" } else { "未开启" },
+                                        ))
+                                        .child(line()),
+                                );
+                            }
                             Some(
                                 view()
-                                    .child(row("settings", label, "", switch(on), move || {
-                                        s.call("toggle", key)
-                                    }))
+                                    .child(row(
+                                        "settings",
+                                        label,
+                                        if on { "已开启" } else { "未开启" },
+                                        switch(on),
+                                        move || s.call("toggle", key),
+                                    ))
                                     .child(line()),
                             )
                         })
                         .collect::<Vec<_>>(),
                     )
-                    .child(cfg!(target_os = "ios").then(|| {
+                    .child((cfg!(target_os = "ios") && !read_only).then(|| {
                         view()
                             .child(link(s, Demand, "按需规则", "Wi-Fi 与蜂窝网络"))
                             .child(line())
                     }))
-                    .child(link(s, Secret, "预共享密钥", "修改或移除"))
+                    .child(prefs["hasPsk"].as_bool().map(|set| {
+                        let state = if set { "已配置" } else { "未配置" };
+                        if read_only || data["pskManaged"] == true {
+                            setting_status("预共享密钥", state)
+                        } else {
+                            link(s, Secret, "预共享密钥", state)
+                        }
+                    }))
+                    .into_element()
             }))
-            .child(note("部分选项由管理员控制。更改后请重新连接。"))
+            .child(note(if PHONE {
+                "部分选项由管理员控制。更改后请重新连接。"
+            } else {
+                "这里显示当前 NetBird 服务的生效设置，仅供查看。"
+            }))
             .into_element(),
         Demand => demand(s),
         Apps => apps::list(s),
@@ -268,6 +328,17 @@ pub fn page(s: State, p: Page) -> AnyElement {
         Confirm(op, arg) => confirm(s, op, arg),
         _ => unreachable!(),
     }
+}
+
+fn setting_status(label: &str, value: &str) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .p_4()
+        .child(view().flex_1().child(title(label.to_owned())))
+        .child(note(value.to_owned()))
+        .into_element()
 }
 
 fn confirm(s: State, op: &'static str, arg: String) -> AnyElement {
@@ -764,6 +835,33 @@ mod tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+
+    #[component]
+    fn ServerWindow() -> impl IntoElement {
+        app_window().id("main").content(|| {
+            let s = State::new();
+            provide_context(s);
+            view()
+                .child(page(s, Server))
+                .child(action("加载账户", false, move || {
+                    s.data.set(
+                        json!({"management":{"address":"https://work.example.org:8443",
+                    "account":"Work", "managed":true}}),
+                    );
+                }))
+        })
+    }
+
+    #[test]
+    fn server_load_failure_and_managed_address_never_offer_a_default_login() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<ServerWindow>())).unwrap();
+        app.wait_for("暂时无法读取管理服务器").unwrap();
+        assert_eq!(app.screen().count("role:button[登录]").unwrap(), 0);
+        app.press("role:button[加载账户]").unwrap();
+        app.wait_for("https://work.example.org:8443").unwrap();
+        app.wait_for("此地址由管理员管理。").unwrap();
+        assert_eq!(app.screen().count("role:button[登录]").unwrap(), 0);
+    }
 
     #[component]
     fn LogWindow() -> impl IntoElement {

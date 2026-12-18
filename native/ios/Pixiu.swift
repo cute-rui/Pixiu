@@ -77,6 +77,19 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             self.vm = model
         }
 
+        private func managementAddress(_ id: String) -> String? {
+            let policy = vm.mdmRestrictions.mdm
+            if policy.managesManagementURL { return policy.managementURL }
+            let manager = ProfileManager.shared
+            if let url = manager.managementURL(forID: id), !url.isEmpty { return url }
+            // Never substitute a different account's server or mask a broken config.
+            guard let path = manager.configPath(forID: id),
+                  !FileManager.default.fileExists(atPath: path) else { return nil }
+            if id == ProfileManager.defaultProfileID, manager.listProfiles().count == 1,
+               let legacy = Preferences.loadManagementURL(), !legacy.isEmpty { return legacy }
+            return "https://api.netbird.io"
+        }
+
         func request(_ op: String, _ arg: String, reply: @escaping (Any?) -> Void) {
             let vpn = vm.networkExtensionAdapter
             if vm.mdmRestrictions.features.disableNetworks &&
@@ -104,10 +117,17 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     default: break
                     }
                     let rows: [[String:Any]] = manager.listProfiles().map {
-                        ["name":$0.name, "id":$0.id, "active":$0.isActive]
+                        ["name":$0.name, "id":$0.id, "active":$0.isActive,
+                         "address":managementAddress($0.id) ?? ""]
                     }
                     reply(["profiles":rows])
                 } catch {reply(nil)}
+            case "server-info":
+                guard let profile = ProfileManager.shared.activeProfile(),
+                      let address = managementAddress(profile.id) else {reply(nil);return}
+                let managed = vm.mdmRestrictions.features.disableUpdateSettings ||
+                    vm.mdmRestrictions.mdm.managesManagementURL
+                reply(["management":["address":address,"account":profile.name,"managed":managed] as [String:Any]])
             case "server":
                 guard !vm.mdmRestrictions.features.disableUpdateSettings,
                       !vm.mdmRestrictions.mdm.managesManagementURL,
@@ -124,7 +144,9 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     reply(["message":"管理服务器已保存"])
                 }
             case "toggle","preferences","psk","demand-wifi","demand-cell","demand-add","demand-drop":
-                guard !vm.mdmRestrictions.features.disableUpdateSettings, !vm.mdmRestrictions.mdm.hidesAdvancedView else {reply(nil);return}
+                guard !vm.mdmRestrictions.mdm.hidesAdvancedView,
+                      op == "preferences" || !vm.mdmRestrictions.features.disableUpdateSettings else {reply(nil);return}
+                if op == "preferences" { vm.loadPreSharedKey() }
                 if op.hasPrefix("demand-") {
                     guard !vm.mdmRestrictions.mdm.disableAutoConnect else {reply(nil);return}
                     switch op {
@@ -142,6 +164,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     vm.saveOnDemandSettings()
                 }
                 if op=="psk" {
+                    guard !vm.mdmRestrictions.mdm.preSharedKey else {reply(nil);return}
                     vm.presharedKey=arg
                     if arg.isEmpty {vm.removePreSharedKey()} else {vm.updatePreSharedKey()}
                 }
@@ -163,7 +186,9 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     default: reply(nil);return
                     }
                 }
-                reply(["preferences":["relay":vm.getForcedRelayConnectionEnabled(), "trace":vm.traceLogsEnabled,
+                reply(["readOnly":vm.mdmRestrictions.features.disableUpdateSettings,
+                    "pskManaged":vm.mdmRestrictions.mdm.preSharedKey,
+                    "preferences":["hasPsk":vm.presharedKeySecure,"relay":vm.getForcedRelayConnectionEnabled(), "trace":vm.traceLogsEnabled,
                     "rosen":vm.getRosenpassEnabled(), "permissive":vm.getRosenpassPermissive(), "ipv6":vm.disableIPv6,
                     "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()],
                        "cellularPolicy":vm.onDemandCellularPolicy.rawValue,"wifiPolicy":vm.onDemandWiFiPolicy.rawValue,

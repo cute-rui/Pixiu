@@ -213,6 +213,7 @@ impl State {
             Activity => self.call("connections", ""),
             Logs => self.call("logs", ""),
             Profiles => self.call("profiles", ""),
+            Server => self.call("server-info", ""),
             Preferences | Demand => self.call("preferences", ""),
             Saved => self.call("list-profiles", ""),
             Apps => self.call("apps", ""),
@@ -251,6 +252,7 @@ impl State {
                     | "connections"
                     | "routes"
                     | "profiles"
+                    | "server-info"
                     | "list-profiles"
                     | "preferences"
             ) {
@@ -386,6 +388,7 @@ impl State {
             }
             if [
                 "profiles",
+                "management",
                 "preferences",
                 "routes",
                 "saved",

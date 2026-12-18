@@ -282,7 +282,7 @@ fn header(s: State) -> AnyElement {
                     "open-release" => "打开下载",
                     "apps" => "读取应用",
                     "status" | "load" | "logs" | "connections" | "routes" | "profiles"
-                    | "preferences" => "正在加载",
+                    | "preferences" | "server-info" => "正在加载",
                     _ => "处理中",
                 };
                 view()

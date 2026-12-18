@@ -1,5 +1,6 @@
 """Drive the new activity through Android's accessibility tree on the CI emulator."""
 from pathlib import Path
+import json
 import os
 import re
 import subprocess
@@ -78,6 +79,54 @@ def check_scenes():
     find("保存常用组合，例如办公或旅行。")
 
 
+def check_existing_accounts():
+    """Seed the previous Pixiu UI's SDK files on the disposable emulator."""
+    app = "io.github.cute_rui.pixiu"
+    files = f"/data/user/0/{app}/files"
+    adb("shell", "am", "force-stop", app)
+    adb("root")
+    adb("wait-for-device")
+    uid = adb("shell", "stat", "-c", "%u", files).decode().strip()
+    assert uid.isdigit() and int(uid) >= 10000
+    profile = "profiles/Work.json"
+    docs = {
+        "netbird.cfg": {"Name": "Personal", "ManagementURL": {"Scheme": "https", "Host": "home.example.org:8443"}},
+        profile: {"Name": "Work", "ManagementURL": {"Scheme": "https", "Host": "mesh.example.org:9443", "Path": "/nb"},
+                  "RosenpassEnabled": True, "DisableDNS": True},
+        "active_profile.json": {"name": "Work", "username": "android"},
+    }
+    adb("shell", "mkdir", "-p", files + "/profiles")
+    for name, content in docs.items():
+        src = Path(os.environ["RUNNER_TEMP"]) / Path(name).name
+        src.write_text(json.dumps(content))
+        adb("push", src, files + "/" + name)
+    adb("shell", "chown", "-R", uid + ":" + uid, files)
+    adb("shell", "restorecon", "-RF", files)
+    adb("shell", "am", "start", "-W", "-n", app + "/io.netbird.client.PixiuActivity")
+    find("设置", True)
+    find("管理服务器", True)
+    find("Work")
+    find("https://mesh.example.org:9443/nb")
+    Path("native-android-server.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("设置", True)
+    find("连接偏好", True)
+    find("Rosenpass 加密")
+    find("停用内网 DNS")
+    Path("native-android-preferences.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("设置", True)
+    find("网络账户", True)
+    find("Personal", True)
+    find("切换至此账户", True)
+    find("Personal")
+    find("设置", True)
+    find("管理服务器", True)
+    find("Personal")
+    find("https://home.example.org:8443")
+    for name in ("netbird.cfg", profile):
+        assert json.loads(adb("exec-out", "cat", files + "/" + name)) == docs[name]
+    print("Existing NetBird accounts retained their addresses and settings across a profile switch")
+
+
 if __name__ == "__main__":
     find("出口流量")
     find("连接网络")
@@ -120,3 +169,4 @@ if __name__ == "__main__":
     find("活跃连接")
     find("设置", True)
     find("网络账户")
+    check_existing_accounts()
