@@ -1,16 +1,16 @@
 name: native
 on:
   push:
-    paths: ['native/**', '.github/workflows/native.yml', 'bridge/**', 'netbird/client/**', 'android-client/**', 'ios-client/**']
   workflow_dispatch:
   pull_request:
-    paths: ['native/**', '.github/workflows/native.yml']
 permissions:
   contents: read
 concurrency:
-  group: native-${{ github.ref }}-${{ github.sha }}
+  group: pixiu-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  compatibility:
+    uses: ./.github/workflows/go.yml
   desktop:
     strategy:
       fail-fast: false
@@ -28,13 +28,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev xvfb xdotool imagemagick fonts-noto-cjk
       - name: Test shared policy and CLI
         working-directory: native
-        run: cargo test --locked -p pixiu-core -p pixiu
+        run: cargo test -p pixiu-core -p pixiu
       - name: Test Native Shell
         working-directory: native
-        run: cargo test --locked -p pixiu-ui
+        run: cargo test -p pixiu-ui
       - name: Build native binaries
         working-directory: native
-        run: cargo build --locked --bins
+        run: cargo build --release --bins
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -55,15 +55,15 @@ jobs:
         run: bash cli/smoke.sh
       - name: Preserve Unix executable bits
         if: runner.os != 'Windows'
-        working-directory: native/target/debug
+        working-directory: native/target/release
         run: tar czf pixiu-native.tar.gz pixiu-ui pixiu
       - uses: actions/upload-artifact@v4
         with:
           name: pixiu-native-${{ matrix.os }}
           path: |
-            native/target/debug/pixiu-native.tar.gz
-            native/target/debug/pixiu.exe
-            native/target/debug/pixiu-ui.exe
+            native/target/release/pixiu-native.tar.gz
+            native/target/release/pixiu.exe
+            native/target/release/pixiu-ui.exe
             native/Cargo.lock
           if-no-files-found: error
   ios:
@@ -92,15 +92,12 @@ jobs:
           key: ${{ steps.sdk.outputs.cache-primary-key }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
           cache-on-failure: true
-      - uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/Derived/SourcePackages
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios-client/**/Package.resolved') }}
+      - run: command -v xcodegen || brew install xcodegen
       - run: bash native/ios/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -115,9 +112,15 @@ jobs:
         with:
           name: ios-screenshot
           path: native-ios.png
+      - run: bash native/ios/build.sh device
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixiu-ios-device
+          path: Pixiu-unsigned.ipa
+          if-no-files-found: error
   android:
     env:
-      NETBIRD_APPLICATION_ID: io.netbird.client
+      NETBIRD_APPLICATION_ID: io.github.cute_rui.pixiu
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -137,7 +140,7 @@ jobs:
         id: sdk
         with:
           path: android-client/gomobile/netbird.aar
-          key: android-sdk-${{ hashFiles('native/mobile/*.go','native/android/sdk.sh','android-client/build-android-lib.sh','netbird/**/*.go','netbird/go.*','bridge/*.go','bridge/go.*') }}
+          key: android-sdk-pixiu-${{ hashFiles('native/mobile/*.go','native/android/sdk.sh','android-client/build-android-lib.sh','netbird/**/*.go','netbird/go.*','bridge/*.go','bridge/go.*') }}
       - if: steps.sdk.outputs.cache-hit != 'true'
         run: bash native/android/sdk.sh
       - if: steps.sdk.outputs.cache-hit != 'true'
@@ -159,6 +162,7 @@ jobs:
           workspaces: native
           cache-on-failure: true
       - run: bash native/android/build.sh
+      - run: python3 native/android/audit.py android-client/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: pixiu-android-native
@@ -166,10 +170,11 @@ jobs:
           if-no-files-found: error
       - name: Build unsigned Native Shell release splits
         if: &publish_nsh >-
-          github.ref == 'refs/heads/feature/nsh-rust' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/nsh-rust') &&
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           NETBIRD_APPLICATION_ID: io.github.cute_rui.pixiu
+          PIXIU_RES: ${{ runner.temp }}/pixiu-res
           PIXIU_LIBS: ${{ runner.temp }}/native-libs
           NSH_JAVA: ${{ github.workspace }}/nsh-source/crates/nsh-platform-android/java
         working-directory: android-client
@@ -195,6 +200,7 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
           export APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
           bash .github/scripts/sign-android-apks.sh signed --nsh
+          python3 native/android/audit.py signed/*.apk
       - uses: actions/upload-artifact@v4
         if: *publish_nsh
         with:
@@ -215,69 +221,3 @@ jobs:
           name: android-screenshot
           path: native-android*.png
 
-  prerelease:
-    name: Publish NSH prerelease
-    needs: [desktop, ios, android]
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/feature/nsh-rust' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency: pixiu-nsh-prerelease
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: pixiu-*
-          path: artifacts
-      - name: Stage available native builds
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir dist
-          for os in ubuntu-24.04 macos-15; do
-            archive="artifacts/pixiu-native-$os/target/debug/pixiu-native.tar.gz"
-            if [[ -f "$archive" ]]; then
-              cp "$archive" "dist/pixiu-native-$os.tar.gz"
-            fi
-          done
-          windows=artifacts/pixiu-native-windows-latest/target/debug
-          if [[ -d "$windows" ]]; then
-            zip -j -MM dist/pixiu-native-windows.zip "$windows/pixiu.exe" "$windows/pixiu-ui.exe"
-          fi
-          if [[ -d artifacts/pixiu-nsh-signed ]]; then
-            cp artifacts/pixiu-nsh-signed/pixiu-android-{arm64-v8a,x86_64}.apk dist/
-          fi
-          if [[ -f artifacts/pixiu-ios-simulator/Pixiu-simulator.zip ]]; then
-            cp artifacts/pixiu-ios-simulator/Pixiu-simulator.zip dist/
-          fi
-          ls dist/* >/dev/null
-      - name: Publish rolling NSH builds
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          tag=nsh-prerelease
-          tip=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-          if [[ "$tip" != "$GITHUB_SHA" ]]; then
-            echo "Skipping superseded build $GITHUB_SHA"
-            exit 0
-          fi
-
-          if current=$(gh release view "$tag" --json targetCommitish,isPrerelease --jq 'select(.isPrerelease) | .targetCommitish'); then
-            [[ -n "$current" ]] || { echo "Refusing to replace a stable release"; exit 1; }
-            if [[ "$current" == "$GITHUB_SHA" ]]; then
-              gh release upload "$tag" --clobber dist/*
-              exit 0
-            fi
-            gh release delete "$tag" --yes --cleanup-tag
-          fi
-
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Pixiu NSH prerelease ${GITHUB_SHA:0:12}" \
-            --notes "Native Shell development builds from $GITHUB_REF_NAME at $GITHUB_SHA.
-          Desktop archives contain the debug UI and CLI. Android release APKs use the Pixiu signing key. iOS is for the arm64 simulator only.
-          Some platforms may be missing or have failed smoke tests. Check $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID for results." \
-            dist/*

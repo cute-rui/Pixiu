@@ -99,13 +99,6 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             d.select(group, arg)?;
             return Ok(json!({"selected":arg,"message":"已选择节点"}));
         }
-        "native" => {
-            #[cfg(target_os = "macos")]
-            Command::new("open").args(["-a", "NetBird"]).spawn()?;
-            #[cfg(not(target_os = "macos"))]
-            Command::new("netbird-ui").spawn()?;
-            return Ok(json!({"message":"已请求打开 NetBird"}));
-        }
         "folder" => {
             std::fs::create_dir_all(&d.dir)?;
             Command::new(if cfg!(windows) {

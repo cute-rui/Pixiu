@@ -518,8 +518,8 @@ fn overview(s: State) -> AnyElement {
             .text_color(rgb(DIM)),
         )
         .child(actions(vec![
-            action("完整 NetBird 客户端", false, move || {
-                s.call("native", "")
+            action("NetBird 账户", false, move || {
+                s.call("profiles", "")
             }),
             action("网络诊断", false, move || s.go(7)),
         ]))
@@ -781,7 +781,7 @@ fn policy(s: State) -> AnyElement {
             action("嗅探", false, move || s.edit("sniffer")),
             action("TUN", false, move || {
                 if PHONE {
-                    s.call("native", "")
+                    s.call("profiles", "")
                 } else {
                     s.edit("tun")
                 }
@@ -886,8 +886,8 @@ fn tools(s: State) -> AnyElement {
         })]))
         .child(title("NetBird 管理"))
         .child(actions(vec![
-            action("完整 NetBird 客户端", true, move || {
-                s.call("native", "")
+            action("NetBird 账户", true, move || {
+                s.call("profiles", "")
             }),
             action("诊断信息", false, move || s.call("details", "")),
         ]))

@@ -3,7 +3,7 @@ set -euo pipefail
 export GSK_RENDERER=cairo
 export XDG_CONFIG_HOME="$RUNNER_TEMP/ui-smoke"
 mkdir -p "$XDG_CONFIG_HOME"
-target/debug/pixiu-ui &
+target/release/pixiu-ui &
 pid=$!
 trap 'kill "$pid" || true' EXIT
 for _ in {1..20}; do

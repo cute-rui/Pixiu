@@ -9,7 +9,7 @@ pixiu-core.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 nsh-base = { version = "=0.10.0", default-features = false }
-nsh-core = "=0.10.0"
+nsh-core = { version = "=0.10.0", features = ["svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "=0.10.0", default-features = false }

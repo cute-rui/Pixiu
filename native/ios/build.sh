@@ -1,22 +1,33 @@
 #!/bin/bash
 set -euo pipefail
 target=aarch64-apple-ios-sim
+sdk=iphonesimulator
+destination='generic/platform=iOS Simulator'
+if [[ "${1:-}" == device ]]; then
+    target=aarch64-apple-ios
+    sdk=iphoneos
+    destination='generic/platform=iOS'
+fi
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
-(cd native && cargo rustc --locked --target "$target" -p pixiu-ui --lib --crate-type staticlib)
-host="$RUNNER_TEMP/PixiuHost"
+(cd native && cargo rustc --release --target "$target" -p pixiu-ui --lib --crate-type staticlib)
+host="$RUNNER_TEMP/Pixiu-$sdk"
 python3 native/ios/stage.py "$host"
-cp "native/target/$target/debug/libpixiu_ui.a" "$host/"
+cp "native/target/$target/release/libpixiu_ui.a" "$host/"
 cd "$host"
-# Mirror the upstream simulator CI. Crashlytics expects this key at build time.
-# The host rejects dummy API keys at startup, so it never starts analytics.
-plist=GoogleService-Info.plist
-plutil -create xml1 "$plist"
-for key in GOOGLE_APP_ID API_KEY PROJECT_ID GCM_SENDER_ID; do
-  plutil -insert "$key" -string dummy "$plist"
-done
-plutil -insert BUNDLE_ID -string io.netbird.app "$plist"
-plutil -insert IS_ANALYTICS_ENABLED -bool NO "$plist"
-xcodebuild build -quiet -project NetBird.xcodeproj -scheme NetBird -configuration Debug \
- -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Derived" \
+xcodegen generate
+xcodebuild build -quiet -project Pixiu.xcodeproj -scheme Pixiu -configuration Release \
+ -destination "$destination" -derivedDataPath "$RUNNER_TEMP/Derived" \
  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-ditto -c -k --keepParent "$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/NetBird.app" "$GITHUB_WORKSPACE/Pixiu-simulator.zip"
+app="$RUNNER_TEMP/Derived/Build/Products/Release-$sdk/Pixiu.app"
+test -f "$app/PlugIns/Tunnel.appex/Tunnel"
+test -x "$app/Pixiu"
+if find "$app" \( -iname '*netbird*logo*' -o -name 'button-*.json' -o -name '*Widget*.appex' -o -name 'Lottie*' -o -name 'index.html' \) | grep .; then exit 1; fi
+strings "$app/Pixiu" > "$RUNNER_TEMP/pixiu-symbols"
+if grep -E 'iOSMainView|iOSConnectionView|RouteTabView|FirstLaunchView|PixiuOverlay|完整 NetBird 客户端' "$RUNNER_TEMP/pixiu-symbols"; then exit 1; fi
+if [[ "$sdk" == iphoneos ]]; then
+    mkdir Payload
+    cp -R "$app" Payload/
+    ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/Pixiu-unsigned.ipa"
+else
+    ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/Pixiu-simulator.zip"
+fi

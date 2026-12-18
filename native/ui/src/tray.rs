@@ -52,7 +52,7 @@ pub(super) fn install(s: State) {
             MenuItem::separator(),
             action("连接 NetBird", "up"),
             action("断开 NetBird", "down"),
-            action("打开 NetBird 客户端", "native"),
+            action("延长会话", "extend"),
             MenuItem::separator(),
             action("启动 Mihomo", "start"),
             action("停止 Mihomo", "stop"),

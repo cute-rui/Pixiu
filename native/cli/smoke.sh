@@ -3,7 +3,7 @@
 set -euo pipefail
 export XDG_CONFIG_HOME="$RUNNER_TEMP/cli-smoke"
 mkdir -p "$XDG_CONFIG_HOME"
-export PATH="$PWD/target/debug:$RUNNER_TEMP:$PATH"
+export PATH="$PWD/target/release:$RUNNER_TEMP:$PATH"
 curl --retry 3 -fLsS https://github.com/MetaCubeX/mihomo/releases/download/v1.19.32/mihomo-linux-amd64-v1-v1.19.32.gz -o "$RUNNER_TEMP/mihomo.gz"
 echo "306f81e723e60ce6b828899a6fe83e1d00e9ecefb2dc8d4d849312a5bc00efdc  $RUNNER_TEMP/mihomo.gz" | sha256sum -c -
 gzip -dc "$RUNNER_TEMP/mihomo.gz" > "$RUNNER_TEMP/mihomo"

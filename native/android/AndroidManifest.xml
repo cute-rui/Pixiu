@@ -1,15 +1,25 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          xmlns:tools="http://schemas.android.com/tools">
-    <application>
-        <activity android:name=".MainActivity" tools:node="replace" android:exported="false"
-            android:theme="@style/Theme.NetBird.NoActionBar" android:windowSoftInputMode="adjustPan"/>
-        <activity android:name=".PixiuActivity" android:exported="true" android:launchMode="singleTask"
-            android:theme="@style/Theme.NetBird.NoActionBar" android:windowSoftInputMode="adjustResize">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="${applicationId}.permission.NOTIFICATION" android:protectionLevel="signature"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+    <application android:allowBackup="false" android:icon="@drawable/pixiu" android:label="Pixiu"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar" android:extractNativeLibs="true">
+        <meta-data android:name="android.content.APP_RESTRICTIONS" android:resource="@xml/app_restrictions"/>
+        <activity android:name=".PixiuActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Existing service notifications address this component by name. No class or layout. -->
+        <activity-alias android:name=".MainActivity" android:targetActivity=".PixiuActivity" android:exported="false"/>
+        <service android:name=".PixiuTile" android:label="Pixiu" android:icon="@drawable/pixiu"
+            android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        </service>
     </application>
 </manifest>

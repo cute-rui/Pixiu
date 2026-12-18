@@ -1,20 +1,17 @@
-name: go
-
-# Pushes to main are built by prerelease.yml so each commit is packaged once.
-# Pull requests, other branches, and manual runs still test and upload the CLI.
+name: Core compatibility
 on:
-  pull_request:
-  push:
-    branches-ignore:
-      - main
-  workflow_dispatch:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/installer-workflows_test.sh
   linux:
     name: linux
     runs-on: ubuntu-latest
@@ -42,34 +39,10 @@ jobs:
         run: |
           go test ./...
           go build -o pixiu .
-      - name: stage cli
-        shell: bash
-        run: |
-          set -euo pipefail
-          os=$(go env GOOS)
-          arch=$(go env GOARCH)
-          if [ "$os" != "linux" ] || [ "$arch" != "amd64" ]; then
-            echo "expected linux/amd64, built ${os}/${arch}" >&2
-            exit 1
-          fi
-          mkdir -p dist
-          cp cli/pixiu dist/pixiu-linux-amd64
-          test -f dist/pixiu-linux-amd64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pixiu-cli-linux-amd64
-          path: dist/pixiu-linux-amd64
-          if-no-files-found: error
-      - name: attach prerelease
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-rolling-prerelease.sh dist
 
   macos:
     name: macos
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -86,34 +59,10 @@ jobs:
         run: |
           go test ./...
           go build -o pixiu .
-      - name: stage cli
-        shell: bash
-        run: |
-          set -euo pipefail
-          os=$(go env GOOS)
-          arch=$(go env GOARCH)
-          if [ "$os" != "darwin" ] || [ "$arch" != "arm64" ]; then
-            echo "expected darwin/arm64, built ${os}/${arch}" >&2
-            exit 1
-          fi
-          mkdir -p dist
-          cp cli/pixiu dist/pixiu-darwin-arm64
-          test -f dist/pixiu-darwin-arm64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pixiu-cli-darwin-arm64
-          path: dist/pixiu-darwin-arm64
-          if-no-files-found: error
-      - name: attach prerelease
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-rolling-prerelease.sh dist
 
   windows:
     name: windows
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -130,27 +79,3 @@ jobs:
         run: |
           go test ./...
           go build -o pixiu.exe .
-      - name: stage cli
-        shell: bash
-        run: |
-          set -euo pipefail
-          os=$(go env GOOS)
-          arch=$(go env GOARCH)
-          if [ "$os" != "windows" ] || [ "$arch" != "amd64" ]; then
-            echo "expected windows/amd64, built ${os}/${arch}" >&2
-            exit 1
-          fi
-          mkdir -p dist
-          cp cli/pixiu.exe dist/pixiu-windows-amd64.exe
-          test -f dist/pixiu-windows-amd64.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pixiu-cli-windows-amd64
-          path: dist/pixiu-windows-amd64.exe
-          if-no-files-found: error
-      - name: attach prerelease
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-rolling-prerelease.sh dist

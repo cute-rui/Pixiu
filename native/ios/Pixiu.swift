@@ -1,5 +1,7 @@
 
-#if os(iOS)
+import SwiftUI
+import NetworkExtension
+import SafariServices
 // NSH invokes the callback on its engine thread. Copy the JSON before returning.
 private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: UnsafeMutableRawPointer) {
     let request = String(cString: json)
@@ -20,20 +22,17 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
 @MainActor private struct PixiuSurface: UIViewRepresentable {
     static var hosts = [UInt64: Session]()
     let model: ViewModel
-    let advanced: () -> Void
 
     @MainActor final class Session {
         let id = UInt64.random(in: 1...UInt64.max)
         var app: UnsafeMutableRawPointer?
         let vm: ViewModel
-        let advanced: () -> Void
         private var selected = ""
         private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pixiu-native.yaml")
         private var yaml: String { (try? String(contentsOf: file,encoding: .utf8)) ?? "" }
 
-        init(_ model: ViewModel,_ advanced: @escaping () -> Void) {
+        init(_ model: ViewModel) {
             self.vm = model
-            self.advanced = advanced
         }
 
         func request(_ op: String, _ arg: String, reply: @escaping (Any?) -> Void) {
@@ -41,12 +40,77 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             if vm.mdmRestrictions.features.disableNetworks &&
                 ["apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
             switch op {
-            case "native": reply([String:String]()); advanced()
+            case "profiles","switch-profile","add-profile","remove-profile","logout-profile","rename-profile":
+                guard !vm.mdmRestrictions.features.disableProfiles else {reply(nil);return}
+                let manager = ProfileManager.shared
+                do {
+                    switch op {
+                    case "add-profile": _ = try manager.addProfile(arg)
+                    case "remove-profile": try manager.removeProfile(id:arg)
+                    case "logout-profile": try manager.logoutProfile(id:arg)
+                    case "rename-profile":
+                        let pair = try JSONDecoder().decode([String].self, from: Data(arg.utf8))
+                        guard pair.count == 2 else {reply(nil);return}
+                        try manager.renameProfile(id:pair[0],to:pair[1])
+                    case "switch-profile":
+                        guard vm.extensionState == .disconnected || vm.extensionState == .invalid else {reply(nil);return}
+                        try manager.switchProfile(id:arg)
+                        vm.switchConnectionInfo(toID:arg)
+                        vm.reloadConfiguration()
+                    default: break
+                    }
+                    let rows: [[String:Any]] = manager.listProfiles().map {
+                        ["name":$0.name, "id":$0.id, "active":$0.isActive]
+                    }
+                    reply(["profiles":rows])
+                } catch {reply(nil)}
+            case "server":
+                guard !vm.mdmRestrictions.features.disableUpdateSettings,
+                      !vm.mdmRestrictions.mdm.managesManagementURL,
+                      vm.extensionState == .disconnected || vm.extensionState == .invalid,
+                      let path=ProfileManager.shared.activeConfigPath(),
+                      let pair=try? JSONDecoder().decode([String].self,from:Data(arg.utf8)), pair.count==2
+                else {reply(nil);return}
+                Task { @MainActor in
+                    let server=ServerViewModel(configurationFilePath:path,deviceName:UIDevice.current.name)
+                    if pair[1].isEmpty {await server.changeManagementServerAddress(managementServerUrl:pair[0])}
+                    else {await server.loginWithSetupKey(managementServerUrl:pair[0],setupKey:pair[1])}
+                    guard server.isOperationSuccessful else {reply(nil);return}
+                    self.vm.reloadConfiguration()
+                    reply(["message":"管理服务器已保存"])
+                }
+            case "toggle","preferences","psk":
+                guard !vm.mdmRestrictions.features.disableUpdateSettings else {reply(nil);return}
+                if op=="psk" {
+                    vm.presharedKey=arg
+                    if arg.isEmpty {vm.removePreSharedKey()} else {vm.updatePreSharedKey()}
+                }
+                if op=="toggle" {
+                    switch arg {
+                    case "relay": vm.setForcedRelayConnection(isEnabled:!vm.getForcedRelayConnectionEnabled())
+                    case "trace": vm.traceLogsEnabled.toggle()
+                    case "rosen": vm.setRosenpassEnabled(enabled:!vm.getRosenpassEnabled())
+                    case "permissive": vm.setRosenpassPermissive(permissive:!vm.getRosenpassPermissive())
+                    case "jobs": vm.setRemoteJobsAllowed(allowed:!vm.remoteJobsAllowed)
+                    case "ipv6": vm.setDisableIPv6(disabled:!vm.disableIPv6)
+                    case "onDemand":
+                        vm.setConnectOnDemand(isEnabled:!vm.getConnectOnDemandEnabled()) { ok in
+                            DispatchQueue.main.async {
+                                if ok {self.request("preferences","",reply:reply)} else {reply(nil)}
+                            }
+                        }
+                        return
+                    default: reply(nil);return
+                    }
+                }
+                reply(["preferences":["relay":vm.getForcedRelayConnectionEnabled(), "trace":vm.traceLogsEnabled,
+                    "rosen":vm.getRosenpassEnabled(), "permissive":vm.getRosenpassPermissive(), "ipv6":vm.disableIPv6,
+                    "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()]])
             case "up": vm.connect(); reply(["message":"已请求连接"])
             case "down": vm.close(); reply(["message":"已请求断开"])
             case "wifi":
                 UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)?.set(arg,forKey:GlobalConstants.keyWifiBlacklist)
-                reply(["message":"黑名单已保存"])
+                reply(["wifi":arg,"message":"已保存"])
             case "load","status":
                 let peers = vm.peerViewModel.peerInfo.map { p in
                     ["fqdn":p.fqdn,"netbirdIp":p.ip,"status":p.connStatus,
@@ -76,7 +140,10 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             case "routes":
                 vpn.getRoutes { result in
                     guard let routes=try? result.get() else {reply(nil);return}
-                    reply(["output":routes.routeSelectionInfo.map { ($0.selected ? "✓ " : "· ") + $0.name + "    " + ($0.network ?? "") }.joined(separator:"\n")])
+                    let rows: [[String:Any]] = routes.routeSelectionInfo.map {
+                        ["name": $0.name, "network":$0.network ?? "", "selected":$0.selected, "status":$0.status ?? ""]
+                    }
+                    reply(["routes":rows])
                 }
             case "select-route","deselect-route":
                 guard !arg.isEmpty else {reply(nil);return}
@@ -123,7 +190,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
             }
         }
     }
-    func makeCoordinator() -> Session { Session(model,advanced) }
+    func makeCoordinator() -> Session { Session(model) }
     func makeUIView(context: Context) -> UIView {
         let session = context.coordinator
         Self.hosts[session.id]=session
@@ -138,19 +205,71 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
     }
 }
 
-private struct PixiuOverlay: View {
-    @EnvironmentObject var model: ViewModel
-    @State private var advanced = false
+private struct Browser: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        SFSafariViewController(url:url)
+    }
+    func updateUIViewController(_ view: SFSafariViewController, context: Context) {}
+}
+
+private struct SessionView: View {
+    @ObservedObject var model: ViewModel
+    @ObservedObject var vpn: NetworkExtensionAdapter
+    @Environment(\.scenePhase) private var phase
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            PixiuSurface(model:model,advanced:{advanced=true})
-                .opacity(advanced ? 0 : 1).allowsHitTesting(!advanced).accessibilityHidden(advanced)
-            if advanced {
-                Button("返回 Pixiu") { advanced=false }
-                    .padding(10).background(Color(.systemBackground)).cornerRadius(8)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
+        PixiuSurface(model:model)
+            .task(id:phase) {
+                guard phase == .active else {model.stopPollingDetails();return}
+                if let status=await vpn.loadCurrentConnectionState(), !Task.isCancelled {
+                    model.extensionState=status
+                    model.updateVPNDisplayState()
+                    model.applyStatusSideEffects(for:status)
+                }
+                guard !Task.isCancelled else {return}
+                model.checkExtensionState()
+                model.checkLoginRequiredFlag()
+                model.refreshMDMRestrictions()
+                model.startPollingDetails()
             }
+            .sheet(isPresented:$vpn.showBrowser, onDismiss:{
+                vpn.resolveLoginAfterBrowserClose { model.cancelPendingLogin() }
+            }) {
+                if let raw=vpn.loginURL,let url=URL(string:raw),["http","https"].contains(url.scheme ?? "") {
+                    Browser(url:url).ignoresSafeArea()
+                } else {Text("无法打开登录地址").onAppear { model.cancelPendingLogin() }}
+            }
+            .alert("当前 Wi-Fi 已被限制",isPresented:$model.showPixiuWifiAlert) {
+                Button("取消",role:.cancel) {}
+                Button("仍然连接") {model.performConnect(pixiuExplicit:true)}
+            }
+            .alert("当前网络不符合按需连接规则",isPresented:$model.showOnDemandConflictAlert) {
+                Button("取消",role:.cancel) {}
+                Button("关闭按需连接并继续") {model.connectWithOnDemandDisabled()}
+            }
+            .alert("按需连接将自动重连",isPresented:$model.showOnDemandDisconnectAlert) {
+                Button("取消",role:.cancel) {}
+                Button("关闭按需连接并断开") {model.closeWithOnDemandDisabled()}
+            }
+            .alert("需要重新登录",isPresented:$model.showAuthenticationRequired) {
+                Button("取消",role:.cancel) {}
+                Button("登录") {model.connect()}
+            }
+            .alert("设置受策略限制",isPresented:$model.showSettingsRejectedAlert) {Button("知道了") {}}
+            .alert("登录失败",isPresented:Binding(get:{vpn.loginErrorMessage != nil},
+                                                  set:{if !$0 {vpn.loginErrorMessage=nil}})) {
+                Button("关闭") {vpn.loginErrorMessage=nil}
+            }
+    }
+}
+
+@main
+struct PixiuApp: App {
+    @StateObject private var model=ViewModel()
+    var body: some Scene {
+        WindowGroup {
+            SessionView(model:model,vpn:model.networkExtensionAdapter)
         }
     }
 }
-#endif
