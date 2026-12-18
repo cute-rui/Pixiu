@@ -95,6 +95,9 @@ public final class PixiuActivity extends Activity {
         bound=bindService(new Intent(this,VPNService.class),binding,BIND_AUTO_CREATE|BIND_ABOVE_CLIENT);
         surface.runRustApp("nsh");
     }
+    @Override public void onBackPressed() {
+        if(surface==null || !surface.handleBack()) super.onBackPressed();
+    }
     @Override protected void onResume() {
         super.onResume();
         worker.execute(() -> MDMBridge.refresh(this));

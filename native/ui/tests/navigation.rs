@@ -19,6 +19,8 @@ fn open_control_surfaces() {
 #[test]
 fn rejects_an_invalid_proxy_before_contacting_the_daemon() {
     let mut app = Headless::start(EngineConfig::new(Root::of::<pixiu_ui::App>())).unwrap();
+    app.wait_for("出口流量").unwrap();
+    app.wait_for("DNS  ·  1.1.1.1").unwrap();
     app.press("role:button[出口]").unwrap();
     app.wait_for("添加节点").unwrap();
     app.press("role:button[添加节点]").unwrap();

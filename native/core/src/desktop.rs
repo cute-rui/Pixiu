@@ -35,6 +35,20 @@ impl Default for Config {
     }
 }
 
+// Explicit paths in pixiu.toml win. For stock names prefer our verified release
+// companions, resolving symlinks through the running application, never cwd.
+pub fn executable(name: &str) -> PathBuf {
+    if matches!(name, "netbird" | "mihomo") {
+        if let Ok(path) = std::env::current_exe() {
+            let adjacent = path.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if adjacent.is_file() {
+                return adjacent;
+            }
+        }
+    }
+    PathBuf::from(name)
+}
+
 pub fn save(path: &Path, data: &str) -> Result<()> {
     let dir = path.parent().context("无效路径")?;
     fs::create_dir_all(dir)?;
@@ -239,7 +253,7 @@ impl Desktop {
         Ok(())
     }
     pub fn netbird(&self, args: &[&str]) -> Result<String> {
-        let mut command = Command::new(&self.settings.netbird_binary);
+        let mut command = Command::new(executable(&self.settings.netbird_binary));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -429,7 +443,7 @@ impl Desktop {
             save(&log_path, "")?;
         }
         let log = fs::OpenOptions::new().append(true).open(log_path)?;
-        let mut command = Command::new(&self.settings.mihomo_binary);
+        let mut command = Command::new(executable(&self.settings.mihomo_binary));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

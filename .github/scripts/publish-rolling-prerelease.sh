@@ -103,9 +103,11 @@ ${server}/${repo}/commit/${sha}
 
 This is not a stable release. The \`${tag}\` tag points at this commit and replaces the previous main prerelease. It is not marked as Latest.
 
-Desktop installers are unsigned when \`TAURI_SIGNING_PRIVATE_KEY\` is unset. An unsigned Verge build is a successful build.
+Extract the desktop archive to a permanent folder before starting Pixiu. It includes the Rust app, CLI and headless NetBird and Mihomo. Desktop packages are not notarized or publisher-signed.
 
-Assets are attached as each build finishes. A download that is not listed yet is still compiling.
+Choose one signed Android APK for your CPU. The unsigned iOS IPA requires your own signing profiles for the app and VPN extension. The simulator archive is for Apple Silicon Macs.
+
+All builds and smoke tests completed before publishing. Verify downloads against SHA256SUMS.
 
 ## Assets
 EOF

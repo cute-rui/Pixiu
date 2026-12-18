@@ -49,23 +49,19 @@ jobs:
         with:
           name: desktop-screenshots
           path: native/*.png
-      - name: Exercise upstream Mihomo and NetBird
+      - name: Assemble Pixiu with verified headless cores
+        working-directory: native
+        run: python package.py
+      - name: Exercise the packaged CLI, Mihomo and NetBird
         if: runner.os == 'Linux'
         working-directory: native
         run: bash cli/smoke.sh
-      - name: Preserve Unix executable bits
-        if: runner.os != 'Windows'
-        working-directory: native/target/release
-        run: tar czf pixiu-native.tar.gz pixiu-ui pixiu
       - uses: actions/upload-artifact@v4
         with:
           name: pixiu-native-${{ matrix.os }}
-          path: |
-            native/target/release/pixiu-native.tar.gz
-            native/target/release/pixiu.exe
-            native/target/release/pixiu-ui.exe
-            native/Cargo.lock
+          path: native/target/dist/*
           if-no-files-found: error
+          compression-level: 0
   ios:
     runs-on: macos-15
     steps:
@@ -221,3 +217,30 @@ jobs:
           name: android-screenshot
           path: native-android*.png
 
+  release:
+    needs: [compatibility, desktop, android, ios]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/nsh-rust')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'pixiu-{native-*,ios-device,ios-simulator,nsh-signed}'
+          path: dist
+          merge-multiple: true
+      - name: Check the exact set of distribution files
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          files=(pixiu-linux-amd64.tar.gz pixiu-darwin-arm64.tar.gz pixiu-windows-amd64.zip
+                 pixiu-android-arm64-v8a.apk pixiu-android-x86_64.apk Pixiu-unsigned.ipa Pixiu-simulator.zip)
+          diff -u <(printf '%s\n' "${files[@]}" | sort) <(find . -type f -printf '%P\n' | sort)
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish verified main packages
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-rolling-prerelease.sh dist

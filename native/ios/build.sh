@@ -12,6 +12,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=15.0
 (cd native && cargo rustc --locked --release --target "$target" -p pixiu-ui --lib --crate-type staticlib)
 host="$RUNNER_TEMP/Pixiu-$sdk"
 python3 native/ios/stage.py "$host"
+swift native/Icon.swift ios "$host/Shell"
 cp "native/target/$target/release/libpixiu_ui.a" "$host/"
 cd "$host"
 xcodegen generate

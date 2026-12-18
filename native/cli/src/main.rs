@@ -136,7 +136,9 @@ fn main() -> Result<()> {
                 println!("mihomo: {}", settings.mihomo_binary);
             }
             if all || geodata || ui {
-                println!("geodata and external UI are managed by Mihomo");
+                println!(
+                    "Mihomo manages geodata. Pixiu ships the native interface with each release."
+                );
             }
         }
         Action::Apply => {
@@ -206,7 +208,7 @@ fn main() -> Result<()> {
             }
         }
         Action::Netbird { args } => std::process::exit(
-            Command::new(&settings.netbird_binary)
+            Command::new(executable(&settings.netbird_binary))
                 .args(args)
                 .status()?
                 .code()
