@@ -6,6 +6,7 @@ import (
 
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/rules"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 func TestLocalRulesInOrder(t *testing.T) {
@@ -58,5 +59,62 @@ func TestLocalRulesInOrder(t *testing.T) {
 		if err != nil || len(restored) != 2 || restored[0] != guard || restored[1] != fallback {
 			t.Fatal("subscription rules not restored")
 		}
+	}
+}
+
+func TestLiveGroupsKeepSelectedNodeAndTrackReloads(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{}
+	t.Cleanup(engine.Stop)
+	t.Cleanup(func() { _ = UpdateLocalRules("[]", "rule") })
+	engine.SetProtectFunc(func(int) bool { return true })
+	const groups = `[{"domains":["api.example.org"],"target":"proxy","exact":true,"enabled":true},{"domains":["example.org"],"target":"reject","enabled":true}]`
+	for _, name := range []string{"First", "Second"} {
+		profile := `proxies:
+  - {name: a, type: http, server: 100.64.0.2, port: 1080}
+proxy-groups:
+  - {name: ` + name + `, type: select, proxies: [a]}
+rules:
+  - MATCH,DIRECT
+`
+		if _, err := engine.ApplySubscription([]byte(profile), engine.SelectedNode()); err != nil {
+			t.Fatal(err)
+		}
+		if name == "First" {
+			if err := engine.Select("a"); err != nil {
+				t.Fatal(err)
+			}
+			if err := UpdateLocalRules(groups, "rule"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(n int, adapter string) {
+			t.Helper()
+			rules := tunnel.Rules()
+			if len(rules) != n || rules[0].Adapter() != adapter || engine.SelectedNode() != "a" {
+				t.Fatalf("unexpected live table for %s: %v", name, rules)
+			}
+		}
+		check(3, name)
+		if err := UpdateLocalRules(groups, "direct"); err != nil {
+			t.Fatal(err)
+		}
+		check(1, "DIRECT")
+		if err := UpdateLocalRules(groups, ""); err != nil {
+			t.Fatal(err)
+		}
+		check(1, "DIRECT")
+		if err := UpdateLocalRules(groups, "rule"); err != nil {
+			t.Fatal(err)
+		}
+		check(3, name)
+	}
+	if err := UpdateLocalRules("[]", ""); err != nil {
+		t.Fatal(err)
+	}
+	if rules := tunnel.Rules(); len(rules) != 1 || rules[0].Adapter() != "DIRECT" {
+		t.Fatal("subscription did not recover")
 	}
 }

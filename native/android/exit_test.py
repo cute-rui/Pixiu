@@ -30,6 +30,10 @@ def setup():
     if "    type: ss" not in profile:
         raise RuntimeError("Missing Shadowsocks test profile")
     ET.SubElement(prefs,"string",name="profile").text=profile.replace("    type: ss","    type: ss\n    ip-version: ipv4",1)
+    ET.SubElement(prefs,"string",name="localRules").text=json.dumps([
+        {"domains":["api.example.org"],"target":"proxy","exact":True,"enabled":True},
+        {"domains":["example.org","other.example"],"target":"reject","exact":False,"enabled":True},
+    ])
     ET.ElementTree(prefs).write(root/"pixiu.native.xml", encoding="utf-8", xml_declaration=True)
     adb("install","signed/pixiu-android-x86_64.apk")
     uid=adb("shell","stat","-c","%u",data).decode().strip()
@@ -139,12 +143,24 @@ try:
     find("sjc",True)
     find("出口已启用",attempts=24)
     expect_exit("Initial selection")
+    find("分流",True)
+    find("临时规则组",True)
+    find("已启用 2 组")
+    find("api.example.org",True)
+    find("已启用 1 组")
+    expect_exit("Live rule group switch")
     find("总览",True)
     find("断开连接",True)
     find("连接网络",True,attempts=30)
     find("已连接",attempts=40)
     expect_exit("Reconnect without selecting another node")
     cold_start()
+    find("分流",True)
+    find("临时规则组",True)
+    find("已启用 1 组")
+    find("全部启用",True)
+    find("已启用 2 组")
+    expect_exit("Restored rule groups")
     switch_back_from_netbird()
 finally:
     subprocess.run(["adb","shell","pm","clear",app],capture_output=True)

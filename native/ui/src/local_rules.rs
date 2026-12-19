@@ -44,24 +44,20 @@ pub fn list(s: State) -> AnyElement {
                     let mut actions = vec![action("新建规则组", true, move || {
                         s.open(EditGroup(None))
                     })];
-                    if total > 1 {
-                        let enable = count < total;
-                        actions.push(action(
-                            if enable {
-                                "全部启用"
-                            } else {
-                                "全部停用"
-                            },
-                            false,
-                            move || {
+                    for (label, enabled, visible) in [
+                        ("全部启用", true, count < total),
+                        ("全部停用", false, count > 0),
+                    ] {
+                        if total > 1 && visible {
+                            actions.push(action(label, false, move || {
                                 update(s, false, |groups| {
-                                    for g in &mut groups.0 {
-                                        g.enabled = enable;
+                                    for group in &mut groups.0 {
+                                        group.enabled = enabled;
                                     }
                                     Ok(())
                                 })
-                            },
-                        ));
+                            }));
+                        }
                     }
                     view()
                         .gap_3()
@@ -114,11 +110,11 @@ fn group_card(s: State, i: usize, g: &Group) -> AnyElement {
                 .items_center()
                 .px_3()
                 .gap_2()
-                .child(view().flex_1().child(note(if i == 0 {
-                    "优先匹配".to_owned()
-                } else {
-                    format!("顺序 {}", i + 1)
-                })))
+                .child(view().flex_1().child(note(format!(
+                    "{}  ·  {}",
+                    i + 1,
+                    if g.enabled { "已启用" } else { "已停用" }
+                ))))
                 .child((i > 0).then(|| {
                     glyph("up", "置顶规则组", move || {
                         update(s, false, |groups| groups.change(i, "first"))

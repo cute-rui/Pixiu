@@ -127,11 +127,11 @@ public final class PixiuVpn extends VPNService {
             if (name.isEmpty() || yaml.isEmpty()) throw new IllegalArgumentException();
             var list = routes();
             try {
-                String options = loadProfile(yaml, name);
+                // Apply device rules before publishing the VPN default route.
+                loadProfile(yaml, name);
                 dropOtherExits(list, null);
                 // Publish the default route even for the same node on a new tunnel.
                 pixiuSelectNode(name);
-                Android.pixiuControl("settings", options);
                 return yaml;
             } catch (Exception failure) {
                 pixiuClearNode();
@@ -140,12 +140,12 @@ public final class PixiuVpn extends VPNService {
             }
         }
 
-        private String loadProfile(String yaml, String name) throws Exception {
+        private void loadProfile(String yaml, String name) throws Exception {
             String groups = getSharedPreferences("pixiu.native",MODE_PRIVATE).getString("localRules","[]");
             var request = new JSONObject().put("Profile",yaml).put("Node",name).put("LocalRules",groups);
             var runtime = new JSONObject(Android.pixiuControl("prepare",request.toString()));
             pixiuApplyProfile(runtime.getString("profile"));
-            return runtime.getString("settings");
+            Android.pixiuControl("settings", runtime.getString("settings"));
         }
 
         synchronized void saveLocalRules(String groups) throws Exception {
@@ -160,7 +160,7 @@ public final class PixiuVpn extends VPNService {
         }
 
         synchronized void apply(String yaml) throws Exception {
-            Android.pixiuControl("settings", loadProfile(yaml, active));
+            loadProfile(yaml, active);
         }
 
         synchronized String select(String name) throws Exception {

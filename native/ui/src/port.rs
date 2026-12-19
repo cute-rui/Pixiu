@@ -557,13 +557,6 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     if matches!(op, "apply" | "store") {
         result["profile"] = arg.into();
     }
-    #[cfg(target_os = "ios")]
-    if matches!(op, "apply" | "select") {
-        let opts = result["options"].as_str().ok_or("无法读取出口设置")?;
-        host_call("pixiu", json!({"op":"settings","arg":opts}))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
     Ok(result)
 }
 

@@ -10,8 +10,12 @@ func (c *Client) PixiuApplyProfile(request string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = pixiu.ApplyProfile([]byte(profile))
-	return settings, err
+	if _, err = pixiu.ApplyProfile([]byte(profile)); err != nil {
+		return "", err
+	}
+	// Restore mode and device rules before the host installs the default
+	// route. Keep the group list inside the extension during this step.
+	return PixiuControl("settings", settings)
 }
 
 // PixiuNativeControl routes the shared operations through the existing client.
