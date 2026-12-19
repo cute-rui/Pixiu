@@ -1,5 +1,6 @@
 //! Desktop and CLI use the installed upstream programs, never a shell.
 use super::*;
+use crate::local_rules::Groups;
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -436,12 +437,44 @@ impl Desktop {
         let _lock = self.lock()?;
         self.write_runtime(p, self.process()?.is_some())
     }
+    pub fn local_rules(&self) -> Result<Groups> {
+        Groups::parse(&read(&self.dir.join("local-rules.json"), "[]")?)
+    }
+
+    // All groups are one atomic document shared with the CLI. Keep the
+    // original subscription and snapshots untouched, even on a live reload.
+    pub fn edit_local_rules(&self, edit: impl FnOnce(&mut Groups) -> Result<()>) -> Result<Groups> {
+        let _lock = self.lock()?;
+        let before = self.local_rules()?;
+        let mut next = before.clone();
+        edit(&mut next)?;
+        let raw = next.json()?;
+        Groups::parse(&raw)?;
+        if next != before {
+            let p = self.profile()?;
+            let live = self.process()?.is_some();
+            let path = self.dir.join("local-rules.json");
+            save(&path, &raw)?;
+            if let Err(err) = self.write_config(&p, live, &next) {
+                save(&path, &before.json()?)?;
+                return Err(err);
+            }
+        }
+        Ok(next)
+    }
+
     fn write_runtime(&self, p: &Profile, live: bool) -> Result<()> {
+        self.write_config(p, live, &self.local_rules()?)?;
+        save(&self.profile_path(), &p.yaml()?)
+    }
+
+    fn write_config(&self, p: &Profile, live: bool, groups: &Groups) -> Result<()> {
         let status = self.nb_status().unwrap_or_else(|_| {
             eprintln!("netbird daemon is not running");
             Json::Null
         });
-        let runtime = p.runtime(
+        let runtime = p.runtime_with_groups(
+            groups,
             &status,
             &self.settings.interface,
             &self.settings.external_controller,
@@ -449,11 +482,16 @@ impl Desktop {
         )?;
         let path = self.dir.join("config.yaml");
         let yaml = runtime.yaml()?;
-        if live {
-            self.api("PUT", "/configs?force=true", Some(json!({"payload":yaml})))?;
-        }
+        let old = if live { Some(read(&path, "")?) } else { None };
         save(&path, &yaml)?;
-        save(&self.profile_path(), &p.yaml()?)
+        if let Some(old) = old {
+            if let Err(err) = self.api("PUT", "/configs?force=true", Some(json!({"payload":yaml})))
+            {
+                save(&path, &old)?;
+                return Err(err);
+            }
+        }
+        Ok(())
     }
     pub fn status(&self) -> Result<String> {
         Ok(match self.process()? {

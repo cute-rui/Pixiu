@@ -46,6 +46,29 @@ pixiu flush-dns
 pixiu remove-node East
 if pixiu nodes | grep -q East; then exit 1; fi
 pixiu restore baseline
+echo "Check simultaneous local groups, precedence, mode and snapshot isolation"
+pixiu rule-group add proxy one.example other.example
+pixiu rule-group add reject api.one.example --exact
+check_groups() {
+    pixiu inspect rules | python3 -c '
+import json,sys
+rules=[(r["payload"],r["proxy"]) for r in json.load(sys.stdin)["rules"] if r["payload"].endswith(".example")]
+assert rules==[("api.one.example","REJECT"),("one.example","Pixiu"),("other.example","Pixiu")],rules'
+}
+check_groups
+if pixiu section rules | grep -q 'one.example'; then exit 1; fi
+pixiu rule-group set off 1 2
+if pixiu inspect rules | grep -q 'one.example'; then exit 1; fi
+pixiu rule-group set on 1 2
+echo 'direct' | pixiu section mode --set
+if pixiu inspect rules | grep -q 'one.example'; then exit 1; fi
+pixiu restore baseline
+check_groups
+pixiu stop
+pixiu start
+check_groups
+pixiu rule-group set remove 1 2
+test "$(pixiu rule-group list)" = "[]"
 python3 cli/traffic.py
 echo 'direct' | pixiu section mode --set
 pixiu section mode | grep -q direct

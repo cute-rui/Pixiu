@@ -71,6 +71,11 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         private var selected = ""
         private let location=CLLocationManager()
         private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pixiu-native.yaml")
+        private var rulesFile: URL { file.deletingLastPathComponent().appendingPathComponent("local-rules.json") }
+        private func localRules() throws -> String {
+            if !FileManager.default.fileExists(atPath:rulesFile.path) { return "[]" }
+            return try String(contentsOf:rulesFile,encoding:.utf8)
+        }
         private var yaml: String { (try? String(contentsOf: file,encoding: .utf8)) ?? "" }
 
         init(_ model: ViewModel) {
@@ -93,7 +98,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         func request(_ op: String, _ arg: String, reply: @escaping (Any?) -> Void) {
             let vpn = vm.networkExtensionAdapter
             if vm.mdmRestrictions.features.disableNetworks &&
-                ["discover","store","apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
+                ["save-local-rules","discover","store","apply","select","settings","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
             switch op {
             case "resources":
                 reply(resourceSample())
@@ -267,6 +272,27 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 vpn.sendPixiu("PixiuLogs") { answer in reply(answer.map { ["output":$0] }) }
             case "traffic","connections","settings","close":
                 vpn.sendPixiu("PixiuControl:" + op + ":" + arg) {reply($0)}
+            case "local-rules":
+                guard let raw = try? localRules() else {reply(nil);return}
+                reply(["localRules":raw])
+            case "save-local-rules":
+                guard let previous = try? localRules() else {reply(nil);return}
+                let live = vm.extensionState == .connected
+                let persist = {
+                    do {
+                        try FileManager.default.createDirectory(at:self.rulesFile.deletingLastPathComponent(),withIntermediateDirectories:true)
+                        try Data(arg.utf8).write(to:self.rulesFile,options:[.atomic,.completeFileProtection])
+                        reply(["localRules":arg])
+                    } catch {
+                        if live { vpn.sendPixiu("PixiuControl:local-rules:" + previous) { _ in reply(nil) } }
+                        else { reply(nil) }
+                    }
+                }
+                guard live else {persist();return}
+                vpn.sendPixiu("PixiuControl:local-rules:" + arg) { response in
+                    guard response == "ok" else { reply(nil);return }
+                    DispatchQueue.main.async { persist() }
+                }
             case "store":
                 do {
                     try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
@@ -275,7 +301,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     reply(["message":"已保存，请点选出口","selected":""])
                 } catch {reply(nil)}
             case "apply":
-                guard let data = try? JSONEncoder().encode(["Profile":arg, "Node":selected]) else {reply(nil);return}
+                guard let data = try? JSONEncoder().encode(["Profile":arg, "Node":selected, "LocalRules":try localRules()]) else {reply(nil);return}
                 vpn.sendPixiu("PixiuApply:" + String(decoding:data,as:UTF8.self)) { options in
                     guard let options else {reply(nil);return}
                     DispatchQueue.main.async {
@@ -288,7 +314,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 }
             case "select":
                 let profile = yaml
-                guard let data = try? JSONEncoder().encode(["Profile":profile, "Node":arg]) else {reply(nil);return}
+                guard let data = try? JSONEncoder().encode(["Profile":profile, "Node":arg, "LocalRules":try localRules()]) else {reply(nil);return}
                 vpn.sendPixiu("PixiuApply:" + String(decoding:data,as:UTF8.self)) { options in
                     guard let options else {reply(nil);return}
                     DispatchQueue.main.async {

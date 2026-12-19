@@ -160,3 +160,24 @@ func BenchmarkTraffic(b *testing.B) {
 		})
 	}
 }
+
+func TestLocalGroupsFollowDevice(t *testing.T) {
+	const groups = `[{"domains":["api.example.org"],"target":"proxy","exact":true,"enabled":true},{"domains":["example.org"],"target":"reject","exact":false,"enabled":true}]`
+	for _, node := range []string{"dual", "v4"} {
+		arg, _ := json.Marshal(map[string]string{"Profile": dualProfile, "Node": node, "LocalRules": groups})
+		raw, settings, err := prepareExit(string(arg))
+		var opts exitSettings
+		if err != nil || json.Unmarshal([]byte(settings), &opts) != nil || opts.LocalRules != groups || strings.Contains(raw, "example.org") {
+			t.Fatalf("local groups must be separate from the profile: %v", err)
+		}
+	}
+	if _, err := PixiuControl("local-rules", groups); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PixiuControl("local-rules", `[{"domains":["example.org,MATCH"],"target":"proxy","enabled":true}]`); err == nil {
+		t.Fatal("unsafe domain accepted")
+	}
+	if _, err := PixiuControl("local-rules", "[]"); err != nil {
+		t.Fatal(err)
+	}
+}

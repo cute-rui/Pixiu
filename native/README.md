@@ -15,6 +15,22 @@ Android 在“分流 → 应用分流”按名称或包名搜索应用，图标�
 
 Android 支持 VPN 快捷开关。iOS 可按 Wi-Fi 和蜂窝网络设置按需连接规则。“Wi-Fi 限制”记录需确认的网络，识别 SSID 可能需要系统定位权限。设备管理策略可能锁定部分操作。
 
+## 临时规则组
+
+在“分流 → 临时规则组”点“新建规则组”。只需输入域名，每行一个或用逗号分隔，首个域名自动成为组名。选择“含子域名”或“精确匹配”，再点“直连”“代理”或“拦截”。关闭“启用规则组”可先保存备用。
+
+规则组和开关只保存在本机，重启、切换订阅或恢复配置后仍保留。列表中的开关可以独立切换，也可以整批启停。新组排在最上面，上箭头可将任意组置顶。Mihomo 规则模式下，新连接按列表从上到下匹配，首个命中生效，再匹配订阅规则。内网路由和移动端的 IPv4 限制优先。代理跟随当前订阅的可选代理组。全局、直连模式和 NetBird 出口不使用这些规则。
+
+桌面界面和 CLI 共用本机规则组，序号从 1 开始。以下命令先为两个域名设置代理，再为其中一个子域名单独设置直连。
+
+```sh
+pixiu rule-group add proxy example.org other.example
+pixiu rule-group add direct api.example.org --exact
+pixiu rule-group list
+pixiu rule-group set off 1 2
+pixiu rule-group set on 1 2
+```
+
 ## 仅使用 IPv4
 
 在“出口 → Mihomo”点节点的编辑按钮，开启“仅使用 IPv4”并保存。这个选项使用 Mihomo 的 `ip-version: ipv4`。服务器地址写成 IPv4 并不代表节点只能转发 IPv4，因此默认不根据地址推断。

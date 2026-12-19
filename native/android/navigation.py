@@ -38,6 +38,35 @@ def find(label, tap=False, attempts=12):
     raise RuntimeError(f"Missing Android control: {label}")
 
 
+def check_local_groups():
+    find("临时规则组", True)
+    find("还没有临时规则组")
+    for count, (domains, target) in enumerate([("example.org,other.example", "直连"),
+                                               ("api.example.org", "拦截")], 1):
+        find("新建规则组", True)
+        find(target, True)
+        if count == 2:
+            find("精确匹配", True)
+        entry = next(n for n in screen().iter("node") if n.get("class") == "android.widget.EditText")
+        press(entry)
+        time.sleep(0.5)
+        adb("shell", "input", "text", domains)
+        if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.6)
+        Path("native-android-group-editor.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        adb("shell", "input", "swipe", 150, 473, 150, 185, 350)
+        find("保存规则组", True)
+        find(f"已启用 {count} 组")
+    find("全部停用", True)
+    find("已启用 0 组")
+    find("全部启用", True)
+    find("已启用 2 组")
+    find("api.example.org", True)
+    find("已启用 1 组")
+    find("分流", True)
+
+
 def check_scenes():
     find("应用分流", True)
     find("快捷情景")
@@ -164,6 +193,7 @@ if __name__ == "__main__":
     Path("native-android-discovery.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("分流", True)
     find("DNS 解析")
+    check_local_groups()
     find("直连", True)
     Path("native-android-apply.png").write_bytes(adb("exec-out", "screencap", "-p"))
     # Confirm a persisted change after destroying the Rust view and host.
@@ -182,6 +212,12 @@ if __name__ == "__main__":
     find("分流", True)
     find("转发模式")
     Path("native-android-policy.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("临时规则组", True)
+    find("已启用 1 组")
+    find("api.example.org")
+    find("example.org")
+    Path("native-android-groups.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("分流", True)
     check_scenes()
     find("设置", True)
     find(os.environ["PIXIU_VERSION_NAME"])

@@ -8,6 +8,7 @@ use url::Url;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod desktop;
+pub mod local_rules;
 pub mod release;
 pub mod resources;
 
@@ -445,7 +446,25 @@ impl Profile {
         controller: &str,
         secret: &str,
     ) -> Result<Self> {
-        let mut doc = self.0.clone();
+        self.runtime_with_groups(
+            &local_rules::Groups::default(),
+            status,
+            iface,
+            controller,
+            secret,
+        )
+    }
+    fn runtime_with_groups(
+        &self,
+        groups: &local_rules::Groups,
+        status: &Json,
+        iface: &str,
+        controller: &str,
+        secret: &str,
+    ) -> Result<Self> {
+        let mut profile = self.clone();
+        groups.prepend(&mut profile)?;
+        let mut doc = profile.0;
         let addr = controller
             .parse::<SocketAddr>()
             .context("控制器需要 IP:端口")?;

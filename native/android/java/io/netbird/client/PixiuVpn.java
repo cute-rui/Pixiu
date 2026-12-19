@@ -141,10 +141,22 @@ public final class PixiuVpn extends VPNService {
         }
 
         private String loadProfile(String yaml, String name) throws Exception {
-            var request = new JSONObject().put("Profile",yaml).put("Node",name);
+            String groups = getSharedPreferences("pixiu.native",MODE_PRIVATE).getString("localRules","[]");
+            var request = new JSONObject().put("Profile",yaml).put("Node",name).put("LocalRules",groups);
             var runtime = new JSONObject(Android.pixiuControl("prepare",request.toString()));
             pixiuApplyProfile(runtime.getString("profile"));
             return runtime.getString("settings");
+        }
+
+        synchronized void saveLocalRules(String groups) throws Exception {
+            var store = getSharedPreferences("pixiu.native",MODE_PRIVATE);
+            String previous = store.getString("localRules","[]");
+            Android.pixiuControl("local-rules",groups);
+            if (!store.edit().putString("localRules",groups).commit()) {
+                store.edit().putString("localRules",previous).apply();
+                Android.pixiuControl("local-rules",previous);
+                throw new java.io.IOException();
+            }
         }
 
         synchronized void apply(String yaml) throws Exception {

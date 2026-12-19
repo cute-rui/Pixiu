@@ -519,6 +519,13 @@ fn policy(s: State) -> AnyElement {
                     }))
                 }))
                 .child(line())
+                .child(link(
+                    s,
+                    LocalRules,
+                    "临时规则组",
+                    "仅本机保存，可同时启用多组",
+                ))
+                .child(line())
                 .child(link(s, Advanced, "高级配置", "规则集、代理组与配置文件")),
         )
         .child(

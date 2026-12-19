@@ -97,6 +97,20 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
     };
     let mut v = json!({});
     let text = match op {
+        "local-rules" => return Ok(json!({"localRules":d.local_rules()?.json()?})),
+        "save-local-rules" => {
+            use pixiu_core::local_rules::Groups;
+            let (before, next): (Groups, Groups) = serde_json::from_str(arg)?;
+            let saved = d.edit_local_rules(|groups| {
+                anyhow::ensure!(
+                    *groups == before,
+                    "本机规则组已在其他窗口更改，请返回并刷新"
+                );
+                *groups = next;
+                Ok(())
+            })?;
+            return Ok(json!({"localRules":saved.json()?,"message":"规则组已保存"}));
+        }
         "load" | "status" | "start" | "stop" | "up" | "down" => {
             let mut loaded = None;
             match op {
@@ -511,6 +525,10 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     let mut result = host_call("pixiu", request)
         .await
         .map_err(|e| e.to_string())?;
+    if op == "save-local-rules" {
+        result["localRules"].as_str().ok_or("无法保存本机规则组")?;
+        result["message"] = "规则组已保存".into();
+    }
     if op == "discover" {
         return discovery(result);
     }

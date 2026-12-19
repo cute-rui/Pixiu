@@ -13,6 +13,8 @@ pub enum Page {
     Policy,
     Dns,
     NewRule,
+    LocalRules,
+    EditGroup(Option<usize>),
     Editor(&'static str),
     Advanced,
     Activity,
@@ -54,6 +56,9 @@ impl Page {
             ),
             Policy => ("分流", "route"),
             Dns => ("DNS 解析", "dns"),
+            LocalRules => ("临时规则组", "route"),
+            EditGroup(None) => ("新建规则组", "plus"),
+            EditGroup(Some(_)) => ("编辑规则组", "route"),
             NewRule => ("添加规则", "plus"),
             Editor(_) => ("配置编辑", "code"),
             Advanced => ("高级配置", "code"),
@@ -82,9 +87,17 @@ impl Page {
             Home => Home,
             Devices | Ssh(_) | Peer(_) | Routes => Devices,
             Nodes | Import | AddNode(_) | Saved | SaveAs => Nodes,
-            Policy | Dns | NewRule | Editor(_) | Advanced | Apps | SaveScene | Providers(_) => {
-                Policy
-            }
+            Policy
+            | Dns
+            | NewRule
+            | LocalRules
+            | EditGroup(_)
+            | Confirm("remove-group", _)
+            | Editor(_)
+            | Advanced
+            | Apps
+            | SaveScene
+            | Providers(_) => Policy,
             Activity | Logs if side => self.clone(),
             _ => Settings,
         }
@@ -106,6 +119,7 @@ pub struct State {
     pub routes: Signal<Value>,
     pub netbird_tab: Signal<bool>,
     pub profile: Signal<String>,
+    pub groups: Signal<Option<pixiu_core::local_rules::Groups>>,
     pub url: Signal<String>,
     pub wifi: Signal<String>,
     pub output: Signal<String>,
@@ -128,6 +142,7 @@ impl State {
             routes: signal(json!([])),
             netbird_tab: signal(false),
             profile: signal(String::new()),
+            groups: signal(None),
             url: signal(String::new()),
             wifi: signal(String::new()),
             output: signal(String::new()),
@@ -211,8 +226,18 @@ impl State {
         if page == Nodes {
             self.netbird_tab.set(self.netbird_exit().is_some());
         }
+        let from_group = matches!(
+            self.page.get_untracked(),
+            EditGroup(_) | Confirm("remove-group", _)
+        );
+        let returning = page == LocalRules && from_group;
+        if page != LocalRules && !matches!(page, EditGroup(_) | Confirm("remove-group", _)) {
+            self.groups.set(None);
+        }
         self.page.set(page);
-        self.refresh();
+        if !returning {
+            self.refresh();
+        }
     }
     pub fn refresh(self) {
         match self.page.get_untracked() {
@@ -227,6 +252,7 @@ impl State {
             Server => self.call("server-info", ""),
             Preferences | Demand => self.call("preferences", ""),
             Saved => self.call("list-profiles", ""),
+            LocalRules => self.call("local-rules", ""),
             Apps => self.call("apps", ""),
             Providers(op) => self.call(op, ""),
             _ => {}
@@ -266,6 +292,7 @@ impl State {
                     | "discover"
                     | "server-info"
                     | "list-profiles"
+                    | "local-rules"
                     | "preferences"
             ) {
                 return;
@@ -387,6 +414,15 @@ impl State {
         ] {
             if let Some(Value::String(value)) = v.get_mut(key) {
                 signal.set(std::mem::take(value));
+            }
+        }
+        if let Some(raw) = v["localRules"].as_str() {
+            match pixiu_core::local_rules::Groups::parse(raw) {
+                Ok(groups) => self.groups.set(Some(groups)),
+                Err(e) => {
+                    self.groups.set(None);
+                    self.fail(e);
+                }
             }
         }
         if current {

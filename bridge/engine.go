@@ -13,7 +13,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/config"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -188,7 +187,9 @@ func (e *Engine) apply(rt *Runtime) error {
 	if err != nil {
 		return fmt.Errorf("invalid subscription: %w", err)
 	}
-	executor.ApplyConfig(cfg, true)
+	if err := applyConfig(cfg, rt.Group); err != nil {
+		return err
+	}
 
 	e.mu.Lock()
 	e.runtime = rt
@@ -319,7 +320,7 @@ func (e *Engine) Clear() {
 func (e *Engine) Stop() {
 	e.Clear()
 	if e.running {
-		executor.Shutdown()
+		shutdownConfig()
 	}
 	e.mu.Lock()
 	e.running = false

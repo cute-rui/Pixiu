@@ -1,6 +1,11 @@
 use anyhow::{Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand};
-use pixiu_core::{Profile, desktop::*, release};
+use pixiu_core::{
+    Profile,
+    desktop::*,
+    local_rules::{Group, Target},
+    release,
+};
 use std::{fs, io::Read, process::Command};
 
 #[derive(Parser)]
@@ -109,6 +114,11 @@ enum Action {
         #[arg(value_parser=["direct","proxy","reject"])]
         target: String,
     },
+    /// Manage per-device groups in priority order. Indices start at 1.
+    RuleGroup {
+        #[command(subcommand)]
+        command: GroupAction,
+    },
     /// Inspect the running core's rules, groups or providers.
     Inspect {
         #[arg(value_parser=["rules","groups","rule-providers","proxy-providers","version"])]
@@ -126,6 +136,31 @@ enum Action {
         address: String,
         #[arg(long, default_value = "")]
         user: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum GroupAction {
+    List,
+    /// Add a group at the highest priority, or replace an existing group by number.
+    Add {
+        #[arg(value_parser=["direct","proxy","reject"])]
+        target: String,
+        #[arg(required = true)]
+        domains: Vec<String>,
+        #[arg(long)]
+        exact: bool,
+        #[arg(long)]
+        disabled: bool,
+        #[arg(long)]
+        replace: Option<usize>,
+    },
+    /// Apply one change to multiple groups at once.
+    Set {
+        #[arg(value_parser=["on","off","first","remove"])]
+        action: String,
+        #[arg(required = true)]
+        indices: Vec<usize>,
     },
 }
 
@@ -293,6 +328,51 @@ fn main() -> Result<()> {
             p.resolver(&address)?;
             d.apply(&p)?;
         }
+        Action::RuleGroup { command } => {
+            let groups = match command {
+                GroupAction::List => d.local_rules()?,
+                GroupAction::Add {
+                    target,
+                    domains,
+                    exact,
+                    disabled,
+                    replace,
+                } => {
+                    let target = match target.as_str() {
+                        "direct" => Target::Direct,
+                        "proxy" => Target::Proxy,
+                        _ => Target::Reject,
+                    };
+                    let group = Group::new(&domains.join("\n"), target, exact, !disabled)?;
+                    d.edit_local_rules(|groups| {
+                        if let Some(index) = replace {
+                            ensure!((1..=groups.0.len()).contains(&index), "规则组不存在");
+                            groups.0[index - 1] = group;
+                        } else {
+                            groups.0.insert(0, group);
+                        }
+                        Ok(())
+                    })?
+                }
+                GroupAction::Set {
+                    action,
+                    mut indices,
+                } => d.edit_local_rules(|groups| {
+                    indices.sort_unstable();
+                    indices.dedup();
+                    ensure!(
+                        indices.iter().all(|i| (1..=groups.0.len()).contains(i)),
+                        "规则组不存在"
+                    );
+                    ensure!(action != "first" || indices.len() == 1, "每次只能置顶一组");
+                    for i in indices.into_iter().rev() {
+                        groups.change(i - 1, &action)?;
+                    }
+                    Ok(())
+                })?,
+            };
+            println!("{}", groups.json()?);
+        }
         Action::Rule { pattern, target } => {
             let mut p = d.profile()?;
             p.exception(
@@ -344,6 +424,9 @@ fn arguments() {
         "update --all",
         "section dns --set",
         "rule example.com direct",
+        "rule-group add proxy example.com other.test --exact",
+        "rule-group set on 1 2",
+        "rule-group list",
         "resolver 1.1.1.1",
         "inspect groups",
         "remove-node edge",

@@ -347,11 +347,23 @@ fn confirm(s: State, op: &'static str, arg: String) -> AnyElement {
         "restore" => "切换配置将替换当前节点和分流规则。",
         "drop-node" => "移除此节点后，使用它的连接将会中断。",
         "psk" => "移除密钥可能影响与其他设备的通信。",
+        "remove-group" => "删除此规则组及其中的所有域名？",
         "rule" => "移除这条分流规则后，将按其余规则匹配。",
         "service" => "安装和启动 NetBird 系统服务需要管理员授权。系统可能会要求输入密码。",
         _ => "关闭此连接后，应用可能会重新连接。",
     };
-    let summary = if op == "rule" {
+    let summary = if op == "remove-group" {
+        s.groups
+            .with_untracked(|groups| {
+                let group = groups.as_ref()?.0.get(arg.parse::<usize>().ok()?)?;
+                Some(format!(
+                    "{} · {} 个域名",
+                    group.domains[0],
+                    group.domains.len()
+                ))
+            })
+            .unwrap_or_default()
+    } else if op == "rule" {
         let index = arg.parse::<usize>().unwrap_or_default();
         Profile::parse(&s.profile.get_untracked())
             .ok()
@@ -373,6 +385,9 @@ fn confirm(s: State, op: &'static str, arg: String) -> AnyElement {
             }),
             action("确认", true, move || match op {
                 "drop-node" => s.edit(true, |p| p.drop_node(&arg)),
+                "remove-group" => {
+                    local_rules::update(s, true, |groups| groups.change(arg.parse()?, "remove"))
+                }
                 "rule" => s.edit(true, |p| p.drop_rule(arg.parse()?)),
                 _ => s.submit(op, &arg),
             }),

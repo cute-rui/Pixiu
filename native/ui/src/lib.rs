@@ -40,6 +40,7 @@ mod apps;
 mod art;
 mod controls;
 mod dashboard;
+mod local_rules;
 mod resources;
 mod settings;
 mod ssh;
@@ -137,6 +138,8 @@ fn shell() -> impl IntoElement {
                                 .style_when(compact, |v| v.p_3())
                                 .style_when(wide, |v| v.px_8().pb_8().pt_4().gap_5())
                                 .child(match page {
+                                    LocalRules => local_rules::list(s),
+                                    EditGroup(index) => local_rules::editor(s, index),
                                     Home => dashboard::home(s),
                                     Devices => dashboard::devices(s),
                                     Routes => dashboard::routes(s),
@@ -283,6 +286,7 @@ fn header(s: State) -> AnyElement {
                     "start" | "service" => "正在启动",
                     "stop" => "正在停止",
                     "apply" | "apps-toggle" | "apps-mode" => "正在应用",
+                    "save-local-rules" => "正在保存",
                     "subscribe" => "正在导入",
                     "discover" => "正在发现",
                     "select" | "select-exit" | "deselect-exit" | "switch-profile" | "apps-use" => {
@@ -293,7 +297,7 @@ fn header(s: State) -> AnyElement {
                     "open-release" => "打开下载",
                     "apps" => "读取应用",
                     "status" | "load" | "logs" | "connections" | "routes" | "profiles"
-                    | "preferences" | "server-info" => "正在加载",
+                    | "preferences" | "server-info" | "local-rules" => "正在加载",
                     _ => "处理中",
                 };
                 view()
@@ -315,7 +319,7 @@ fn header(s: State) -> AnyElement {
             })),
             Profiles => Some(glyph("plus", "新增账户", move || s.open(AddProfile))),
             Policy => Some(glyph("plus", "新建规则", move || s.open(NewRule))),
-            Home | Devices | Routes | Logs | Activity | Preferences | Apps => {
+            Home | Devices | Routes | Logs | Activity | Preferences | Apps | LocalRules => {
                 Some(glyph("refresh", "刷新", move || s.refresh()))
             }
             _ => None,

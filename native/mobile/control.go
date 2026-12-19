@@ -32,15 +32,15 @@ func PixiuDiscover(managementURL, servers string, protector DiscoveryProtector) 
 }
 
 type exitSettings struct {
-	Mode, Level, Node string
-	IPv4Only          bool
+	Mode, Level, Node, LocalRules string
+	IPv4Only                      bool
 }
 
 // Only modify the in-memory copy. The next selection starts from the original
 // subscription, even after a process restart. The node's server being an IPv4
 // literal alone says nothing about its ability to reach IPv6 destinations.
 func prepareExit(arg string) (string, string, error) {
-	var request struct{ Profile, Node string }
+	var request struct{ Profile, Node, LocalRules string }
 	if err := json.Unmarshal([]byte(arg), &request); err != nil {
 		return "", "", err
 	}
@@ -48,7 +48,10 @@ func prepareExit(arg string) (string, string, error) {
 	if err := yaml.Unmarshal([]byte(request.Profile), &doc); err != nil {
 		return "", "", err
 	}
-	opts := exitSettings{Mode: "rule", Level: "info", Node: request.Node, IPv4Only: doc["ipv6"] == false}
+	if request.LocalRules == "" {
+		request.LocalRules = "[]"
+	}
+	opts := exitSettings{LocalRules: request.LocalRules, Mode: "rule", Level: "info", Node: request.Node, IPv4Only: doc["ipv6"] == false}
 	if mode, ok := doc["mode"].(string); ok {
 		opts.Mode = mode
 	}
@@ -130,6 +133,11 @@ func PixiuControl(op, arg string) (string, error) {
 			return "", conn.Close()
 		}
 		return "", errors.New("connection ended")
+	case "local-rules":
+		if err := bridge.UpdateLocalRules(arg, ""); err != nil {
+			return "", err
+		}
+		return "ok", nil
 	case "settings":
 		var opts exitSettings
 		if err := json.Unmarshal([]byte(arg), &opts); err != nil {
@@ -157,6 +165,11 @@ func PixiuControl(op, arg string) (string, error) {
 		// prepareExit supplies the corresponding catch-all after the guard.
 		if opts.IPv4Only {
 			mode = tunnel.Rule
+		}
+		if opts.LocalRules != "" {
+			if err := bridge.UpdateLocalRules(opts.LocalRules, opts.Mode); err != nil {
+				return "", err
+			}
 		}
 		log.SetLevel(level)
 		tunnel.SetMode(mode)
