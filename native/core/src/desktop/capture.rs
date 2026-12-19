@@ -85,7 +85,16 @@ fn netbird_log(id: Instant) {
                 if f.take(end - start).read_to_end(&mut body).is_ok() {
                     let complete = body.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1);
                     for line in String::from_utf8_lossy(&body[..complete]).lines() {
-                        if !record(id, Some(event("NetBird", "info", line))) {
+                        let level = if line.contains(" ERRO ") || line.contains("level=error") {
+                            "error"
+                        } else if line.contains(" WARN ") || line.contains("level=warn") {
+                            "warning"
+                        } else if line.contains(" DEBG ") || line.contains("level=debug") {
+                            "debug"
+                        } else {
+                            "info"
+                        };
+                        if !record(id, Some(event("NetBird", level, line))) {
                             return;
                         }
                     }
@@ -156,8 +165,24 @@ impl Desktop {
                     let mut waiting = false;
                     while record(id, None) {
                         if d.status().is_ok_and(|v| v.starts_with("running")) {
-                            waiting = false;
-                            let _ = d.debug_stream(id);
+                            let began = Instant::now();
+                            if d.debug_stream(id).is_err()
+                                && began.elapsed() < Duration::from_secs(2)
+                            {
+                                if !waiting {
+                                    record(
+                                        id,
+                                        Some(event(
+                                            "Mihomo",
+                                            "warning",
+                                            "local log stream unavailable, retrying",
+                                        )),
+                                    );
+                                }
+                                waiting = true;
+                            } else {
+                                waiting = false;
+                            }
                         } else if !waiting {
                             record(id, Some(event("Mihomo", "info", "waiting for core")));
                             waiting = true;

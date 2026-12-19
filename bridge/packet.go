@@ -334,6 +334,9 @@ func traceKey(s string) string {
 }
 
 func noteDivert(packet []byte) {
+	if t := owners.Load(); t != nil {
+		t.observe(packet)
+	}
 	dst, ok := packetDestination(packet)
 	if !ok {
 		noteOnce("divert-bad", "pixiu divert unreadable packet")

@@ -16,6 +16,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// SocketOwner is supplied only by Android 10+ while the user is recording.
+type SocketOwner interface {
+	Lookup(protocol int, local string, localPort int, remote string, remotePort int) string
+}
+
+func PixiuStartDebug(owner SocketOwner) (string, error) {
+	if owner == nil {
+		return bridge.DebugCommand("start")
+	}
+	return bridge.StartDebugWithOwner(owner.Lookup)
+}
+
 // Android excludes resolver sockets from its VPN. iOS uses its system resolvers.
 type DiscoveryProtector interface{ Protect(fd int) bool }
 

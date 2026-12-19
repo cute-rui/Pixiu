@@ -200,6 +200,8 @@ public final class PixiuActivity extends Activity {
                 else prefs.setPixiuNode("");
                 return result.put("selected","").put("message","已停用出口");
             case "debug": case "logs":
+                if (op.equals("debug") && arg.equals("start") && android.os.Build.VERSION.SDK_INT>=29)
+                    return new JSONObject(Android.pixiuStartDebug(new DebugOwner(getApplicationContext())));
                 var snapshot=new JSONObject(Android.pixiuControl("debug",op.equals("logs")?"read":arg));
                 if ("off".equals(snapshot.getString("debug")) && service!=null)
                     snapshot.put("output",service.pixiuLogs());

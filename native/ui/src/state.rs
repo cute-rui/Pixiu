@@ -467,6 +467,35 @@ impl State {
                 }
                 self.debug.set(state);
                 if state == "active" {
+                    let connected = self.status.with_untracked(|v| {
+                        matches!(
+                            v["daemonStatus"].as_str(),
+                            Some("Connected" | "已连接" | "connected")
+                        )
+                    });
+                    let selected = self.selected.get_untracked();
+                    let profile = self.profile.with_untracked(|raw| Profile::parse(raw).ok());
+                    let mode = match profile.as_ref().and_then(|p| p.0["mode"].as_str()) {
+                        Some("global") => "global",
+                        Some("direct") => "direct",
+                        _ => "rule",
+                    };
+                    let v4 = profile.as_ref().is_some_and(|p| {
+                        p.0["ipv6"].as_bool() == Some(false)
+                            || p.0["proxies"].as_sequence().is_some_and(|nodes| {
+                                nodes.iter().any(|node| {
+                                    node["name"].as_str() == Some(selected.as_str())
+                                        && node["ip-version"].as_str() == Some("ipv4")
+                                })
+                            })
+                    });
+                    let summary = format!(
+                        "network connected={connected} · mode={mode} · selected={} · ipv4-only={v4}",
+                        !selected.is_empty()
+                    );
+                    self.events.update(|events| {
+                        events.push_back(pixiu_core::diagnostics::event("Pixiu", "info", &summary))
+                    });
                     self.capture_id.update(|id| *id += 1);
                     let capture = self.capture_id.get_untracked();
                     self.owner.run(|| {
@@ -543,7 +572,9 @@ impl State {
             spawn(async move {
                 loop {
                     timer(Duration::from_secs(4)).await;
-                    if self.pending.get_untracked().is_some() {
+                    if self.pending.get_untracked().is_some()
+                        || (op == "logs" && self.debug.get_untracked() == "stopped")
+                    {
                         continue;
                     }
                     let ticket = self.serial.get_untracked();

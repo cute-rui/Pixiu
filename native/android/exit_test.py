@@ -143,6 +143,26 @@ try:
     find("sjc",True)
     find("出口已启用",attempts=24)
     expect_exit("Initial selection")
+    find("设置",True)
+    find("运行日志",True)
+    find("调试模式",True)
+    find("调试中 · 点击停止")
+    # ADB's guest shell owns the original socket. Never print the screen or logs.
+    shell_uid=adb("shell","id","-u").decode().strip()
+    assert shell_uid.isdigit()
+    expect_exit("Debug session")
+    find("应用",True)
+    for _ in range(10):
+        time.sleep(1)
+        if any("UID "+shell_uid+" " in node.get(k,"")+" " and "[TCP]" in node.get(k,"")
+               for node in screen().iter("node") for k in ("text","content-desc")):
+            print("Android debug identified the probe socket owner",flush=True)
+            break
+    else:
+        raise RuntimeError("Missing Android probe owner")
+    find("调试中 · 点击停止",True)
+    find("清空调试日志",True)
+    find("调试模式")
     find("分流",True)
     find("临时规则组",True)
     find("已启用 2 组")

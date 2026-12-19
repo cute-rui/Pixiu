@@ -571,7 +571,7 @@ fn visible_logs<'a>(matches: &[&'a str], collapse: bool) -> Vec<(&'a str, usize)
     rows
 }
 
-fn debug_panel(s: State) -> AnyElement {
+fn debug_panel(s: State, filter: Signal<&'static str>) -> AnyElement {
     dynamic(move || {
         let state = s.debug.get();
         let active = state == "active";
@@ -579,6 +579,8 @@ fn debug_panel(s: State) -> AnyElement {
         let detail = match state {
             "active" => "15 分钟后自动停止。复制前请检查隐私。",
             "stopped" => "已停止 · 可复制本次记录，清空后返回普通日志。",
+            _ if ANDROID => "本机记录 15 分钟，包含应用、域名和 IP。",
+            _ if cfg!(target_os = "ios") => "本机记录 15 分钟。普通 VPN 无法获取来源应用。",
             _ => "本机记录 15 分钟，包含域名和 IP。",
         };
         card()
@@ -597,6 +599,8 @@ fn debug_panel(s: State) -> AnyElement {
             ))
             .child(stopped.then(|| {
                 view().p_2().child(action("清空调试日志", false, move || {
+                    filter.set("all");
+                    s.query.set(String::new());
                     s.call("debug", "clear")
                 }))
             }))
@@ -615,6 +619,7 @@ fn matched_logs<'a>(log: &'a str, level: &str, query: &str) -> Vec<&'a str> {
                 return true;
             }
             (level == "all"
+                || (level == "owner" && line.contains("[来源应用]"))
                 || severity(line) == level
                 || (level == "debug" && severity(line) == "trace"))
                 && (query.is_empty() || line.to_lowercase().contains(&query))
@@ -636,7 +641,11 @@ fn logs(s: State) -> AnyElement {
     let filter = signal("all");
     view()
         .gap_3()
-        .child(debug_panel(s))
+        .child(debug_panel(s, filter))
+        .child(dynamic(move || {
+            (filter.get() == "owner")
+                .then(|| note("仅列出系统已识别的来源。可按应用名、包名或 UID 查找。"))
+        }))
         .child(dynamic(move || {
             let pick = filter.get();
             let mut items: Vec<(&'static str, bool, Box<dyn Fn()>)> = vec![];
@@ -653,6 +662,13 @@ fn logs(s: State) -> AnyElement {
                 pick == "debug",
                 Box::new(move || filter.set("debug")),
             ));
+            if ANDROID && s.debug.get() != "off" {
+                items.push((
+                    "应用",
+                    pick == "owner",
+                    Box::new(move || filter.set("owner")),
+                ));
+            }
             view().test_id("log-filter").child(segment(items))
         }))
         .child(
@@ -1012,7 +1028,15 @@ fn retries_are_grouped_only_for_display_and_keep_their_severity() {
     );
     assert_eq!(visible_logs(&warnings, false).len(), 3);
     assert_eq!(matched_logs(&log, "error", ""), vec!["error failure"]);
-    assert_eq!(matched_logs(&log, "all", "49226"), vec![raw]);
+    assert_eq!(
+        matched_logs(&log, "all", "49226"),
+        vec![raw, other.as_str()]
+    );
+    assert_eq!(matched_logs(&log, "all", "49236"), vec![second.as_str()]);
+    assert_eq!(
+        matched_logs(&log, "all", "192.168.0.1:7"),
+        vec![raw, second.as_str()]
+    );
     assert_eq!(
         severity("time=now level=warning msg=\"error: timeout\""),
         "warn"
