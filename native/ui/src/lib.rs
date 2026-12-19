@@ -292,6 +292,7 @@ fn header(s: State) -> AnyElement {
                     "select" | "select-exit" | "deselect-exit" | "switch-profile" | "apps-use" => {
                         "正在切换"
                     }
+                    "debug" => "更新调试模式",
                     "copy-logs" => "正在复制",
                     "check-release" => "检查更新",
                     "open-release" => "打开下载",
@@ -307,6 +308,10 @@ fn header(s: State) -> AnyElement {
                     .child(spinner(TEAL))
                     .child(text(label).text_size(px(12.)).text_color(rgb(TEAL)))
             })
+        }))
+        .child(dynamic(move || {
+            (s.debug.get() == "active" && s.page.get() != Logs && s.pending.get().is_none())
+                .then(|| glyph("log", "正在调试", move || s.open(Logs)))
         }))
         .child(dynamic(move || {
             (s.page.get() == Home)

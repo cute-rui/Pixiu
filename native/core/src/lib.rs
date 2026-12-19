@@ -8,6 +8,7 @@ use url::Url;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod desktop;
+pub mod diagnostics;
 pub mod local_rules;
 pub mod release;
 pub mod resources;

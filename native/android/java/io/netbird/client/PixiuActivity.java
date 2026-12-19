@@ -199,7 +199,11 @@ public final class PixiuActivity extends Activity {
                 if (service != null) service.clear();
                 else prefs.setPixiuNode("");
                 return result.put("selected","").put("message","已停用出口");
-            case "logs": return result.put("output",service.pixiuLogs());
+            case "debug": case "logs":
+                var snapshot=new JSONObject(Android.pixiuControl("debug",op.equals("logs")?"read":arg));
+                if ("off".equals(snapshot.getString("debug")) && service!=null)
+                    snapshot.put("output",service.pixiuLogs());
+                return snapshot;
             case "details": return result.put("output",service.pixiuSupportLog());
             case "traffic": case "connections": case "close": case "settings":
                 return Android.pixiuControl(op,arg);

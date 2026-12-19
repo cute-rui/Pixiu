@@ -113,8 +113,16 @@ def check_existing_accounts():
     app = "io.github.cute_rui.pixiu"
     files = f"/data/user/0/{app}/files"
     adb("shell", "am", "force-stop", app)
-    adb("root")
-    adb("wait-for-device")
+    # adbd may close the control socket while switching UID. Verify the
+    # daemon actually came back as root before touching the test fixtures.
+    for _ in range(3):
+        subprocess.run(["adb", "root"], timeout=20, check=False)
+        time.sleep(1)
+        adb("wait-for-device")
+        if adb("shell", "id", "-u").strip() == b"0":
+            break
+    else:
+        raise RuntimeError("Could not restart emulator adbd as root")
     uid = adb("shell", "stat", "-c", "%u", files).decode().strip()
     assert uid.isdigit() and int(uid) >= 10000
     profile = "profiles/Work.json"
@@ -223,6 +231,20 @@ if __name__ == "__main__":
     find(os.environ["PIXIU_VERSION_NAME"])
     find("检查更新")
     Path("native-android-settings.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("运行日志", True)
+    find("调试模式", True)
+    find("调试中 · 点击停止")
+    find("设置", True)
+    find("运行日志", True)
+    find("调试中 · 点击停止")
+    Path("native-android-debug.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    find("调试中 · 点击停止", True)
+    find("清空调试日志")
+    find("复制日志", True)
+    find("已复制日志")
+    find("清空调试日志", True)
+    find("调试模式")
+    find("设置", True)
     find("活动连接", True)
     find("活跃连接")
     find("设置", True)

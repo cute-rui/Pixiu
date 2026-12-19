@@ -2584,6 +2584,7 @@ dependencies = [
  "fs2",
  "getrandom 0.3.4",
  "hickory-resolver",
+ "regex",
  "serde",
  "serde_json",
  "serde_yaml",

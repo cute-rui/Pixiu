@@ -123,6 +123,9 @@ pub struct State {
     pub url: Signal<String>,
     pub wifi: Signal<String>,
     pub output: Signal<String>,
+    pub debug: Signal<&'static str>,
+    events: Signal<std::collections::VecDeque<String>>,
+    capture_id: Signal<u64>,
     pub data: Signal<Value>,
     pub traffic: Signal<Value>,
     pub query: Signal<String>,
@@ -146,6 +149,9 @@ impl State {
             url: signal(String::new()),
             wifi: signal(String::new()),
             output: signal(String::new()),
+            debug: signal("off"),
+            events: signal(std::collections::VecDeque::new()),
+            capture_id: signal(0),
             data: signal(Value::Null),
             traffic: signal(Value::Null),
             query: signal(String::new()),
@@ -313,6 +319,7 @@ impl State {
         let ticket = self.serial.get_untracked();
         self.owner.run(|| {
             spawn(async move {
+                let start = std::time::Instant::now();
                 let result = if op == "open-release" {
                     if open_url(arg).await {
                         Ok(json!({}))
@@ -329,6 +336,28 @@ impl State {
                 } else {
                     port::execute(op, &arg).await
                 };
+                if self.debug.get_untracked() == "active"
+                    && !matches!(op, "logs" | "debug" | "copy-logs")
+                {
+                    // Operation names are fixed. Arguments, output and error messages
+                    // may carry credentials, private URLs or terminal content.
+                    let (level, result) = if result.is_ok() {
+                        ("info", "ok")
+                    } else {
+                        ("error", "failed")
+                    };
+                    let event = pixiu_core::diagnostics::event(
+                        "Pixiu",
+                        level,
+                        &format!("{op} {result} · {}ms", start.elapsed().as_millis()),
+                    );
+                    self.events.update(|events| {
+                        if events.len() >= 256 {
+                            events.pop_front();
+                        }
+                        events.push_back(event)
+                    });
+                }
                 if ticket != self.serial.get_untracked() {
                     return;
                 }
@@ -422,6 +451,52 @@ impl State {
                 Err(e) => {
                     self.groups.set(None);
                     self.fail(e);
+                }
+            }
+        }
+        if let Some(state) = v["debug"].as_str() {
+            let state = match state {
+                "active" => "active",
+                "stopped" => "stopped",
+                _ => "off",
+            };
+            let old = self.debug.get_untracked();
+            if old != state {
+                if state != "stopped" {
+                    self.events.update(|events| events.clear());
+                }
+                self.debug.set(state);
+                if state == "active" {
+                    self.capture_id.update(|id| *id += 1);
+                    let capture = self.capture_id.get_untracked();
+                    self.owner.run(|| {
+                        spawn(async move {
+                            timer(Duration::from_secs(900)).await;
+                            if self.capture_id.get_untracked() == capture
+                                && self.debug.get_untracked() == "active"
+                            {
+                                self.debug.set("stopped");
+                                if self.page.get_untracked() == Logs {
+                                    self.refresh()
+                                }
+                            }
+                        })
+                    });
+                }
+            }
+            if state != "off" && current {
+                if let Some(Value::String(out)) = v.get_mut("output") {
+                    let merged = self.events.with_untracked(|timeline| {
+                        let mut events = out.lines().collect::<Vec<_>>();
+                        events.extend(timeline.iter().map(String::as_str));
+                        events.sort_by(|a, b| a.get(..13).cmp(&b.get(..13)));
+                        events.join("\n")
+                    });
+                    *out = format!(
+                        "info [Pixiu] {} · {} · UTC\n{merged}",
+                        pixiu_core::release::VERSION,
+                        std::env::consts::OS
+                    );
                 }
             }
         }

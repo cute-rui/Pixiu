@@ -93,6 +93,16 @@ assert request() == b"socks"
 cli("section", "rules", "--set", body='["IP-CIDR,127.0.0.1/32,DIRECT,no-resolve","MATCH,Pixiu"]')
 assert request() == b"direct"
 assert "20104" in cli("log")
+print("Verify temporary debug session receives live traffic without profile edits", flush=True)
+level=cli("section", "log-level")
+with subprocess.Popen(["pixiu","debug","--seconds","5"], stdout=subprocess.PIPE, text=True) as process:
+    for _ in range(5):
+        time.sleep(0.6)
+        assert request()==b"direct"
+    report,_=process.communicate(timeout=12)
+    assert process.returncode==0 and "[Mihomo]" in report and "20104" in report
+    assert "[Pixiu] capture started" in report and "capture stopped" in report
+assert cli("section", "log-level")==level
 print("Verify refusal to stop a process with a mismatched identity", flush=True)
 record = RUNTIME / "process.json"
 original = record.read_bytes()

@@ -1,0 +1,126 @@
+package bridge
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sirupsen/logrus"
+)
+
+// Leave room for UTF-16 expansion and Pixiu's timeline in the Android
+// clipboard transaction. Only allocate the extra buffer during capture.
+const debugLimit = 360 * 1024
+
+var capturing atomic.Bool
+var attachDebug sync.Once
+var session struct {
+	sync.Mutex
+	lines          []string
+	bytes, dropped int
+	deadline       *time.Timer
+	previous       logrus.Level
+}
+
+type debugHook struct{}
+
+func (debugHook) Levels() []logrus.Level { return logrus.AllLevels }
+func (debugHook) Fire(e *logrus.Entry) error {
+	if capturing.Load() && e.Data["pixiuClash"] == nil {
+		// No structured fields: these can contain credentials or config dumps.
+		recordDebug(e.Level.String(), "NetBird", e.Message)
+	}
+	return nil
+}
+
+func appendDebug(level, source, msg string) {
+	stamp := time.Now().UTC().Format("15:04:05.000Z")
+	line := stamp + " " + level + " [" + source + "] " + strings.TrimSpace(msg)
+	if len(line) > debugLimit {
+		session.dropped++
+		return
+	}
+	for session.bytes+len(line) > debugLimit {
+		session.bytes -= len(session.lines[0])
+		session.lines[0] = ""
+		session.lines = session.lines[1:]
+		session.dropped++
+	}
+	session.lines = append(session.lines, line)
+	session.bytes += len(line)
+}
+
+func recordDebug(level, source, msg string) {
+	session.Lock()
+	defer session.Unlock()
+	if capturing.Load() {
+		appendDebug(level, source, msg)
+	}
+}
+
+func stopDebug() {
+	if !capturing.Swap(false) {
+		return
+	}
+	session.deadline.Stop()
+	session.deadline = nil
+	if logrus.GetLevel() == logrus.TraceLevel {
+		logrus.SetLevel(session.previous)
+	}
+	appendDebug("info", "Pixiu", "capture stopped")
+}
+
+// DebugCommand controls a process-local session. Never change the subscription,
+// create an archive on disk, or send the report to a remote service.
+func DebugCommand(action string) (string, error) {
+	if action == "start" {
+		attachDebug.Do(func() { logrus.AddHook(debugHook{}) })
+	}
+	session.Lock()
+	switch action {
+	case "start":
+		stopDebug()
+		session.lines, session.bytes, session.dropped = nil, 0, 0
+		session.previous = logrus.GetLevel()
+		logrus.SetLevel(logrus.TraceLevel)
+		capturing.Store(true)
+		appendDebug("info", "Pixiu", "capture started · Mihomo debug + NetBird trace")
+		var timer *time.Timer
+		timer = time.AfterFunc(15*time.Minute, func() {
+			session.Lock()
+			if session.deadline == timer {
+				stopDebug()
+			}
+			session.Unlock()
+		})
+		session.deadline = timer
+	case "stop":
+		stopDebug()
+	case "clear":
+		stopDebug()
+		session.lines, session.bytes, session.dropped = nil, 0, 0
+	case "read":
+	default:
+		session.Unlock()
+		return "", errors.New("invalid debug action")
+	}
+	state := "off"
+	if capturing.Load() {
+		state = "active"
+	} else if len(session.lines) > 0 {
+		state = "stopped"
+	}
+	dropped := session.dropped
+	lines := append([]string(nil), session.lines...)
+	session.Unlock()
+	output := strings.Join(lines, "\n")
+	if dropped > 0 {
+		output = fmt.Sprintf("warning [Pixiu] buffer full, %d older events omitted\n", dropped) + output
+	}
+	buf, err := json.Marshal(map[string]string{"debug": state, "output": output})
+	return string(buf), err
+}

@@ -46,6 +46,11 @@ enum Action {
         yes: bool,
     },
     Log,
+    /// Capture local diagnostics in memory and print a filtered report.
+    Debug {
+        #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(1..=900))]
+        seconds: u64,
+    },
     Proxy {
         #[arg(value_parser=["export","unset"])]
         action: String,
@@ -237,6 +242,13 @@ fn main() -> Result<()> {
             d.stop()?;
             println!("{}", d.start(yes)?);
         }
+        Action::Debug { seconds } => {
+            d.debug_capture("start")?;
+            eprintln!("Capturing for {seconds}s. Review domain names and IPs before sharing.");
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            let report = d.debug_capture("stop")?;
+            println!("{}", report["output"].as_str().unwrap_or_default());
+        }
         Action::Log => {
             if d.dir.join("mihomo.log").exists() {
                 print!("{}", d.logs()?)
@@ -416,6 +428,7 @@ fn arguments() {
     for args in [
         "start --yes",
         "resources",
+        "debug --seconds 5",
         "proxy unset",
         "cron enable",
         "completions fish",

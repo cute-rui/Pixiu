@@ -268,7 +268,15 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     DispatchQueue.main.async { self.request("routes","",reply:reply) }
                 }
                 if op == "select-route" {vpn.selectRoutes(id:arg,completion:done)} else {vpn.deselectRoutes(id:arg,completion:done)}
-            case "details","logs":
+            case "debug","logs":
+                let action = op == "logs" ? "read" : arg
+                vpn.sendPixiu("PixiuControl:debug:" + action) { value in
+                    guard let value, let report = try? JSONDecoder().decode([String:String].self, from:Data(value.utf8)) else {reply(nil);return}
+                    if report["debug"] == "off" {
+                        vpn.sendPixiu("PixiuLogs") { raw in reply(["debug":"off","output":raw ?? ""]) }
+                    } else { reply(report) }
+                }
+            case "details":
                 vpn.sendPixiu("PixiuLogs") { answer in reply(answer.map { ["output":$0] }) }
             case "traffic","connections","close":
                 vpn.sendPixiu("PixiuControl:" + op + ":" + arg) {reply($0)}

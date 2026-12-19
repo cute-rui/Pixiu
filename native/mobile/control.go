@@ -107,6 +107,8 @@ func prepareExit(arg string) (string, string, error) {
 // PixiuControl runs inside the VPN process on both platforms.
 func PixiuControl(op, arg string) (string, error) {
 	switch op {
+	case "debug":
+		return bridge.DebugCommand(arg)
 	case "prepare":
 		profile, settings, err := prepareExit(arg)
 		if err != nil {
@@ -171,7 +173,7 @@ func PixiuControl(op, arg string) (string, error) {
 				return "", err
 			}
 		}
-		log.SetLevel(level)
+		bridge.SetLogLevel(level)
 		tunnel.SetMode(mode)
 		return "ok", nil
 	}

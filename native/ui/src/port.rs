@@ -256,13 +256,8 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             }
             return Ok(json!({"routes":list()?}));
         }
-        "logs" => {
-            if d.dir.join("mihomo.log").is_file() {
-                d.logs()?
-            } else {
-                String::new()
-            }
-        }
+        "logs" => return d.debug_capture("read"),
+        "debug" => return d.debug_capture(arg),
         "details" => nb(&["status", "--detail"])?,
         "extend" => nb(&["login", "--extend"])?,
         "server-info" | "preferences" => {
@@ -489,12 +484,15 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
         }
     }
     #[cfg(target_os = "ios")]
-    if matches!(op, "connections" | "logs" | "details") {
+    if matches!(op, "connections" | "logs" | "details" | "debug") {
         let state = host_call("pixiu", json!({"op":"status","arg":""}))
             .await
             .map_err(|e| e.to_string())?;
         if state["status"]["daemonStatus"] != "Connected" {
-            return Ok(json!({"traffic":null,"output":""}));
+            if op == "debug" && arg == "start" {
+                return Err("请先连接 VPN，再开启调试模式".to_owned());
+            }
+            return Ok(json!({"traffic":null,"output":"","debug":"off"}));
         }
     }
     if matches!(op, "connections" | "close") {
@@ -525,6 +523,10 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     let mut result = host_call("pixiu", request)
         .await
         .map_err(|e| e.to_string())?;
+    if matches!(result["debug"].as_str(), Some("active" | "stopped")) {
+        let text = result["output"].take();
+        result["output"] = pixiu_core::diagnostics::scrub(text.as_str().unwrap_or("")).into();
+    }
     if op == "save-local-rules" {
         result["localRules"].as_str().ok_or("无法保存本机规则组")?;
         result["message"] = "规则组已保存".into();

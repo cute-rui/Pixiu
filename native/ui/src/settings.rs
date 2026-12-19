@@ -521,6 +521,89 @@ fn activity(s: State) -> AnyElement {
         .child(card().child(link(s, Logs, "查看日志", "")))
         .into_element()
 }
+// Read severity from the header, never from the nested "error:" in a warning.
+fn severity(line: &str) -> &'static str {
+    for token in line.split_whitespace().take(3) {
+        let token = token
+            .strip_prefix("level=")
+            .unwrap_or(token)
+            .trim_matches(['[', ']', '"']);
+        if token.eq_ignore_ascii_case("warn") || token.eq_ignore_ascii_case("warning") {
+            return "warn";
+        }
+        for name in ["info", "error", "debug", "trace", "fatal"] {
+            if token.eq_ignore_ascii_case(name) {
+                return name;
+            }
+        }
+    }
+    ""
+}
+
+// Only collapse adjacent dial failures with the same route, source host,
+// destination and cause. Never discard the underlying events.
+fn dial_key(line: &str) -> Option<(&str, &str)> {
+    if severity(line) != "warn" {
+        return None;
+    }
+    let (_, tail) = line.split_once("[TCP] dial ")?;
+    let (route, target) = tail.split_once(" --> ")?;
+    let (src, port) = route.rsplit_once(':')?;
+    port.parse::<u16>().ok()?;
+    target.contains(" error: ").then_some((src, target))
+}
+
+fn visible_logs<'a>(matches: &[&'a str], collapse: bool) -> Vec<(&'a str, usize)> {
+    let mut rows: Vec<(&str, usize)> = Vec::new();
+    let mut previous = None;
+    for &line in matches.iter().rev() {
+        let key = if collapse { dial_key(line) } else { None };
+        if key.is_some() && key == previous {
+            rows.last_mut().unwrap().1 += 1;
+        } else {
+            if rows.len() == 101 {
+                break;
+            }
+            rows.push((line, 1));
+        }
+        previous = key;
+    }
+    rows
+}
+
+fn debug_panel(s: State) -> AnyElement {
+    dynamic(move || {
+        let state = s.debug.get();
+        let active = state == "active";
+        let stopped = state == "stopped";
+        let detail = match state {
+            "active" => "15 分钟后自动停止。复制前请检查隐私。",
+            "stopped" => "已停止 · 可复制本次记录，清空后返回普通日志。",
+            _ => "本机记录 15 分钟，包含域名和 IP。",
+        };
+        card()
+            .child(row(
+                "log",
+                if active {
+                    "调试中 · 点击停止"
+                } else if stopped {
+                    "重新开始调试"
+                } else {
+                    "调试模式"
+                },
+                detail,
+                switch(active),
+                move || s.call("debug", if active { "stop" } else { "start" }),
+            ))
+            .child(stopped.then(|| {
+                view().p_2().child(action("清空调试日志", false, move || {
+                    s.call("debug", "clear")
+                }))
+            }))
+    })
+    .into_element()
+}
+
 fn matched_logs<'a>(log: &'a str, level: &str, query: &str) -> Vec<&'a str> {
     let query = query.trim().to_lowercase();
     log.lines()
@@ -531,8 +614,10 @@ fn matched_logs<'a>(log: &'a str, level: &str, query: &str) -> Vec<&'a str> {
             if level == "all" && query.is_empty() {
                 return true;
             }
-            let lower = line.to_lowercase();
-            lower.contains(&query) && (level == "all" || lower.contains(level))
+            (level == "all"
+                || severity(line) == level
+                || (level == "debug" && severity(line) == "trace"))
+                && (query.is_empty() || line.to_lowercase().contains(&query))
         })
         .collect()
 }
@@ -550,7 +635,8 @@ fn copy_includes_all_matching_lines_in_time_order() {
 fn logs(s: State) -> AnyElement {
     let filter = signal("all");
     view()
-        .gap_4()
+        .gap_3()
+        .child(debug_panel(s))
         .child(dynamic(move || {
             let pick = filter.get();
             let mut items: Vec<(&'static str, bool, Box<dyn Fn()>)> = vec![];
@@ -562,6 +648,11 @@ fn logs(s: State) -> AnyElement {
             ] {
                 items.push((label, pick == key, Box::new(move || filter.set(key))));
             }
+            items.push((
+                "调试",
+                pick == "debug",
+                Box::new(move || filter.set("debug")),
+            ));
             view().test_id("log-filter").child(segment(items))
         }))
         .child(
@@ -589,34 +680,36 @@ fn logs(s: State) -> AnyElement {
             s.output.with(|log| {
                 let matches = matched_logs(log, level, &q);
                 let count = matches.len();
-                let rows = matches
+                let visible = visible_logs(&matches, s.debug.get() == "off");
+                let more = visible.len() > 100;
+                let rows = visible
                     .into_iter()
-                    .rev()
                     .take(100)
-                    .map(|l| {
-                        let lower = l.to_lowercase();
-                        let color = if lower.contains("error") {
-                            RED
-                        } else if lower.contains("warn") {
-                            0x996410
-                        } else {
-                            INK
+                    .map(|(l, n)| {
+                        let color = match severity(l) {
+                            "error" | "fatal" => RED,
+                            "warn" => 0x996410,
+                            _ => INK,
                         };
                         view()
                             .p_3()
                             .child(
-                                text(l.to_owned())
-                                    .selectable(true)
-                                    .text_size(px(13.))
-                                    .text_color(rgb(color)),
+                                text(if n > 1 {
+                                    format!("同类警告 × {n}   ·   最新一条\n{l}")
+                                } else {
+                                    l.to_owned()
+                                })
+                                .selectable(true)
+                                .text_size(px(13.))
+                                .text_color(rgb(color)),
                             )
                             .child(line())
                     })
                     .collect::<Vec<_>>();
                 card()
-                    .child((count > 100).then(|| {
+                    .child(more.then(|| {
                         view().p_3().child(note(format!(
-                            "显示最新 100 条，复制全部 {count} 条匹配日志"
+                            "显示最新 100 行，复制全部 {count} 条匹配日志"
                         )))
                     }))
                     .child(
@@ -904,4 +997,24 @@ mod tests {
         app.wait_for("已复制日志").unwrap();
         assert_eq!(app.screen().clipboard(), Some("WARN first\nwarn second"));
     }
+}
+
+#[test]
+fn retries_are_grouped_only_for_display_and_keep_their_severity() {
+    let raw = "11:40:46.129Z warning [TCP] dial DIRECT (match RuleSet/lan_ip) 100.64.3.17:49226 --> 192.168.0.1:7 error: connect: connection refused";
+    let second = raw.replace("49226", "49236");
+    let other = raw.replace(":7 ", ":443 ");
+    let log = format!("{raw}\n{second}\n{other}\nerror failure");
+    let warnings = matched_logs(&log, "warn", "");
+    assert_eq!(
+        visible_logs(&warnings, true),
+        vec![(other.as_str(), 1), (second.as_str(), 2)]
+    );
+    assert_eq!(visible_logs(&warnings, false).len(), 3);
+    assert_eq!(matched_logs(&log, "error", ""), vec!["error failure"]);
+    assert_eq!(matched_logs(&log, "all", "49226"), vec![raw]);
+    assert_eq!(
+        severity("time=now level=warning msg=\"error: timeout\""),
+        "warn"
+    );
 }

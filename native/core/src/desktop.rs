@@ -1,5 +1,6 @@
 //! Desktop and CLI use the installed upstream programs, never a shell.
 use super::*;
+mod capture;
 use crate::local_rules::Groups;
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};

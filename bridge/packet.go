@@ -276,14 +276,18 @@ func (t *tunPipe) Close() error {
 }
 
 // stackLogger forwards the system stack into the Mihomo log.
-// Debug stays quiet. The other levels are kept once per distinct message,
+// Outside a debug session, keep one line per distinct message,
 // with ports collapsed, so a NAT failure shows up without a line per packet.
 type stackLogger struct{}
 
 func (stackLogger) Trace(args ...any) {
 	stackNote("pixiu stack trace", args...)
 }
-func (stackLogger) Debug(args ...any) {}
+func (stackLogger) Debug(args ...any) {
+	if capturing.Load() {
+		recordDebug("debug", "Pixiu", "stack "+fmt.Sprint(args...))
+	}
+}
 func (stackLogger) Info(args ...any) {
 	stackNote("pixiu stack", args...)
 }

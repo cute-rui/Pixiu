@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mlog "github.com/metacubex/mihomo/log"
@@ -12,10 +13,11 @@ import (
 const logCap = 2000
 
 var (
-	recent   logRing
-	seenMu   sync.Mutex
-	seen     = map[string]struct{}{}
-	diverted = map[netip.Addr]struct{}{}
+	captureVerbose atomic.Bool
+	recent         logRing
+	seenMu         sync.Mutex
+	seen           = map[string]struct{}{}
+	diverted       = map[netip.Addr]struct{}{}
 )
 
 // Overwrite just the oldest entry when full. Snapshot the string headers
@@ -78,6 +80,9 @@ func noteOnce(key, line string) {
 	resetSeenIfFull()
 	if _, ok := seen[key]; ok {
 		seenMu.Unlock()
+		if capturing.Load() {
+			recordDebug("debug", "Pixiu", line)
+		}
 		return
 	}
 	seen[key] = struct{}{}
@@ -86,12 +91,28 @@ func noteOnce(key, line string) {
 	mlog.Infoln("%s", line)
 }
 
+// The upstream event subscription receives DEBUG before the print filter.
+func SetLogLevel(level mlog.LogLevel) {
+	captureVerbose.Store(level == mlog.DEBUG)
+	mlog.SetLevel(level)
+}
+
 func init() {
 	mlog.SetLevel(mlog.INFO)
 	sub := mlog.Subscribe()
 	go func() {
 		for event := range sub {
-			if event.LogLevel < mlog.INFO || event.LogLevel >= mlog.SILENT {
+			if event.LogLevel >= mlog.SILENT {
+				continue
+			}
+			if capturing.Load() {
+				source := "Mihomo"
+				if strings.HasPrefix(event.Payload, "pixiu ") {
+					source = "Pixiu"
+				}
+				recordDebug(event.LogLevel.String(), source, event.Payload)
+			}
+			if event.LogLevel < mlog.INFO && !captureVerbose.Load() {
 				continue
 			}
 			at := time.Now().Format("15:04:05.000Z07:00")
