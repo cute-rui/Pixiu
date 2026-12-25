@@ -151,15 +151,28 @@ try:
     shell_uid=adb("shell","id","-u").decode().strip()
     assert shell_uid.isdigit()
     expect_exit("Debug session")
-    find("应用",True)
-    for _ in range(10):
+    find("按应用",True)
+    find("全部应用")
+    uid="UID "+shell_uid
+    for _ in range(12):
         time.sleep(1)
-        if any("UID "+shell_uid+" " in node.get(k,"")+" " and "[TCP]" in node.get(k,"")
-               for node in screen().iter("node") for k in ("text","content-desc")):
-            print("Android debug identified the probe socket owner",flush=True)
+        row=next((n for n in screen().iter("node") if any(
+            n.get(k,"").endswith(uid) for k in ("text","content-desc"))),None)
+        if row is not None:
+            press(row)
             break
     else:
-        raise RuntimeError("Missing Android probe owner")
+        raise RuntimeError("Missing Android probe owner group")
+    find("清除筛选")
+    for _ in range(10):
+        time.sleep(1)
+        values=[n.get(k,"") for n in screen().iter("node") for k in ("text","content-desc")]
+        if any("[应用 "+uid in v and "[TCP]" in v and " · #" in v for v in values):
+            print("Android debug identified the probe socket and filtered TCP events by UID",flush=True)
+            break
+    else:
+        raise RuntimeError("Missing Android TCP events after choosing the probe owner")
+    find("清除筛选",True)
     find("调试中 · 点击停止",True)
     find("清空调试日志",True)
     find("调试模式")

@@ -107,3 +107,21 @@ func BenchmarkDivert(b *testing.B) {
 		})
 	}
 }
+
+func TestChecksumsLeaveFragmentedTransportIntact(t *testing.T) {
+	for _, proto := range []byte{6, 17} {
+		for _, fragment := range []uint16{0x2000, 0x2001, 1} {
+			p := append(tcpSyn(), 1, 2, 3, 4)
+			p[9] = proto
+			binary.BigEndian.PutUint16(p[2:], uint16(len(p)))
+			binary.BigEndian.PutUint16(p[6:], fragment)
+			binary.BigEndian.PutUint16(p[36:], 0x7654)
+			binary.BigEndian.PutUint16(p[26:], 0x1234)
+			transport := bytes.Clone(p[20:])
+			fixOutboundChecksums(p)
+			if inetChecksum(p[:20]) != 0 || !bytes.Equal(transport, p[20:]) {
+				t.Fatalf("damaged transport header or payload for proto %d fragment %x", proto, fragment)
+			}
+		}
+	}
+}

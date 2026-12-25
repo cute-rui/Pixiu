@@ -240,6 +240,20 @@ if __name__ == "__main__":
     Path("native-android-debug.png").write_bytes(adb("exec-out", "screencap", "-p"))
     find("调试中 · 点击停止", True)
     find("清空调试日志")
+    find("按应用", True)
+    find("系统与未识别")
+    find("全部应用", True)
+    find("异常", True)
+    find("全部", True)
+    find("保存文件", True)
+    # Verify the Android document picker is opened without publishing a report.
+    for _ in range(8):
+        time.sleep(0.7)
+        if any("documentsui" in n.get("package","") for n in screen().iter("node")):
+            break
+    else:
+        raise RuntimeError("Missing Android report destination picker")
+    adb("shell","input","keyevent","KEYCODE_BACK")
     find("复制日志", True)
     find("已复制日志")
     find("清空调试日志", True)

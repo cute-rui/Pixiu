@@ -337,7 +337,7 @@ impl State {
                     port::execute(op, &arg).await
                 };
                 if self.debug.get_untracked() == "active"
-                    && !matches!(op, "logs" | "debug" | "copy-logs")
+                    && !matches!(op, "logs" | "debug" | "copy-logs" | "export-logs")
                 {
                     // Operation names are fixed. Arguments, output and error messages
                     // may carry credentials, private URLs or terminal content.

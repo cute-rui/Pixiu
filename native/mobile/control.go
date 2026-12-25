@@ -191,3 +191,8 @@ func PixiuControl(op, arg string) (string, error) {
 	}
 	return "", errors.New("unknown control")
 }
+
+// PixiuDebugEvent receives the Android host's network and VPN lifecycle.
+func PixiuDebugEvent(warning bool, message string) {
+	bridge.AndroidEvent(warning, message)
+}

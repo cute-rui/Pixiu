@@ -26,7 +26,9 @@ import java.util.concurrent.Executors;
 
 /** The only application surface. The VPN service owns the engine, even when the activity stops. */
 public final class PixiuActivity extends Activity {
-    private static final int CONSENT = 21;
+    private static final int CONSENT = 21, EXPORT = 23;
+    private NshHostReply exportReply;
+    private String exportText;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private NshView surface;
     private final PeerShell terminal = new PeerShell();
@@ -110,6 +112,9 @@ public final class PixiuActivity extends Activity {
         worker.execute(() -> MDMBridge.refresh(this));
     }
     @Override protected void onDestroy() {
+        if (exportReply!=null) exportReply.reject("已取消保存");
+        exportReply=null;
+        exportText=null;
         if (bound) unbindService(binding);
         worker.execute(terminal::disconnect);
         worker.shutdown();
@@ -129,12 +134,50 @@ public final class PixiuActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==EXPORT && exportReply!=null) {
+            var reply=exportReply;
+            String content=exportText;
+            exportReply=null;
+            exportText=null;
+            Uri uri=data==null?null:data.getData();
+            if (result!=RESULT_OK || uri==null) {
+                reply.resolve(java.util.Collections.singletonMap("message","已取消保存"));
+                return;
+            }
+            if (!"content".equals(uri.getScheme())) { reply.reject("请选择文档保存位置"); return; }
+            worker.execute(() -> {
+                try (var output=getContentResolver().openOutputStream(uri,"wt")) {
+                    if (output==null) throw new java.io.IOException();
+                    output.write(content.getBytes(StandardCharsets.UTF_8));
+                } catch (Exception e) {
+                    reply.reject("无法保存日志，请检查存储空间或更换位置");
+                    return;
+                }
+                reply.resolve(java.util.Collections.singletonMap("message","已保存日志"));
+            });
+            return;
+        }
         if(request==CONSENT && result==RESULT_OK && vpn!=null) startVpn();
         else if(request==CONSENT) toast("未授权 VPN");
     }
     private void handle(Object data,NshHostReply reply) {
         Map<?,?> args=(Map<?,?>)data;
         String op=(String)args.get("op"),arg=(String)args.get("arg");
+        if ("export-logs".equals(op)) {
+            if(exportReply!=null) { reply.reject("正在保存日志"); return; }
+            exportReply=reply;
+            exportText=arg;
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE,"pixiu-"+System.currentTimeMillis()+".txt"),EXPORT);
+            } catch (RuntimeException unavailable) {
+                exportReply=null;
+                exportText=null;
+                reply.reject("无法打开系统文件选择器");
+            }
+            return;
+        }
         if ("up".equals(op)||"down".equals(op)||"extend".equals(op)) {
             if (vpn==null) {reply.reject("服务正在启动，请稍后再试");return;}
             if ("down".equals(op)) {vpn.state="断开中"; vpn.stopEngine();}
@@ -200,9 +243,12 @@ public final class PixiuActivity extends Activity {
                 else prefs.setPixiuNode("");
                 return result.put("selected","").put("message","已停用出口");
             case "debug": case "logs":
-                if (op.equals("debug") && arg.equals("start") && android.os.Build.VERSION.SDK_INT>=29)
-                    return new JSONObject(Android.pixiuStartDebug(new DebugOwner(getApplicationContext())));
-                var snapshot=new JSONObject(Android.pixiuControl("debug",op.equals("logs")?"read":arg));
+                boolean start=op.equals("debug") && arg.equals("start");
+                var snapshot=new JSONObject(start && android.os.Build.VERSION.SDK_INT>=29
+                    ? Android.pixiuStartDebug(new DebugOwner(getApplicationContext()))
+                    : Android.pixiuControl("debug",op.equals("logs")?"read":arg));
+                if (start) DebugNetwork.start(getApplicationContext());
+                else if (!"active".equals(snapshot.getString("debug"))) DebugNetwork.stopCurrent();
                 if ("off".equals(snapshot.getString("debug")) && service!=null)
                     snapshot.put("output",service.pixiuLogs());
                 return snapshot;

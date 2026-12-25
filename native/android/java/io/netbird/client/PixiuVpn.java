@@ -46,20 +46,21 @@ public final class PixiuVpn extends VPNService {
         public void onPeersListChanged(long count) {}
         public void onStarted() { offline("连接中"); }
         public void onStopped() { onDisconnected(); }
-        public void onError(String message) {} // Nonfatal route errors also arrive here.
+        public void onError(String message) { DebugNetwork.vpn(true, message); }
 
         // Losing management or signal can temporarily change the notification
         // without tearing down WireGuard. Keep the live exit in that case.
         public void onStateChanged(long code) {
-            if (code == Android.ClientStateNoNetwork) state = "网络不可用";
+            if (code == Android.ClientStateNoNetwork) { state = "网络不可用"; DebugNetwork.vpn(true,state); }
         }
-        public void onConnecting() { state = "连接中"; }
+        public void onConnecting() { state = "连接中"; DebugNetwork.vpn(false,state); }
         public void onDisconnecting() { offline("断开中"); }
         public void onDisconnected() { offline("未连接"); ip=""; fqdn=""; }
 
         private void offline(String phase) {
             generation.incrementAndGet();
             state = phase;
+            DebugNetwork.vpn(false,phase);
             active = "";
             notice = "";
         }
@@ -67,6 +68,7 @@ public final class PixiuVpn extends VPNService {
         // Never call the Go engine synchronously from its own callback.
         public void onConnected() {
             state = "已连接";
+            DebugNetwork.vpn(false,state);
             if (!active.isEmpty()) return;
             long ticket = generation.get();
             worker.execute(() -> restore(ticket, 0));

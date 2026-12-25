@@ -248,6 +248,9 @@ func (t *tunPipe) Write(p []byte) (int, error) {
 	}
 	w := t.writer()
 	if w == nil {
+		if tracker := owners.Load(); tracker != nil {
+			tracker.packet(pkt, true, "丢包 · VPN 回写通道未连接")
+		}
 		return len(p), nil
 	}
 	cloned := cloneFrame(pkt)
@@ -257,7 +260,17 @@ func (t *tunPipe) Write(p []byte) (int, error) {
 	// leaves a checksum the kernel drops. Recompute from the header so the
 	// forwarded SYN actually reaches the listener.
 	fixOutboundChecksums(cloned)
-	_, err := w.Write(cloned[:len(cloned):len(cloned)])
+	n, err := w.Write(cloned[:len(cloned):len(cloned)])
+	if err == nil && n != len(cloned) {
+		err = io.ErrShortWrite
+	}
+	if tracker := owners.Load(); tracker != nil {
+		reason := ""
+		if err != nil {
+			reason = "VPN 回写失败 · " + err.Error()
+		}
+		tracker.packet(pkt, true, reason)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -428,7 +441,9 @@ func fixOutboundChecksums(pkt []byte) {
 	pkt[10], pkt[11] = 0, 0
 	binary.BigEndian.PutUint16(pkt[10:12], inetChecksum(pkt[:ihl]))
 
-	frag := binary.BigEndian.Uint16(pkt[6:8]) & 0x1fff
+	// MF also marks the first fragment. The transport checksum covers the
+	// complete datagram and cannot be recomputed from a partial payload.
+	frag := binary.BigEndian.Uint16(pkt[6:8]) & 0x3fff
 	if frag != 0 {
 		return
 	}
@@ -453,7 +468,11 @@ func fixOutboundChecksums(pkt []byte) {
 	sum := uint32(proto) + uint32(len(seg))
 	sum += wordSum(pkt[12:20])
 	sum += wordSum(seg)
-	binary.BigEndian.PutUint16(seg[csumAt:], foldChecksum(sum))
+	checksum := foldChecksum(sum)
+	if proto == 17 && checksum == 0 {
+		checksum = 0xffff
+	}
+	binary.BigEndian.PutUint16(seg[csumAt:], checksum)
 }
 
 func inetChecksum(b []byte) uint16 {

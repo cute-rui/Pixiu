@@ -294,6 +294,7 @@ fn header(s: State) -> AnyElement {
                     }
                     "debug" => "更新调试模式",
                     "copy-logs" => "正在复制",
+                    "export-logs" => "正在保存日志",
                     "check-release" => "检查更新",
                     "open-release" => "打开下载",
                     "apps" => "读取应用",

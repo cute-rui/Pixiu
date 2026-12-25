@@ -122,6 +122,9 @@ func (e *Engine) WritePacket(packet []byte) error {
 	noteDivert(packet)
 	err := e.packets.inject(packet)
 	if err != nil {
+		if tracker := owners.Load(); tracker != nil {
+			tracker.packet(packet, false, "丢包 · 转发队列已满或协议栈停止")
+		}
 		noteOnce("inject:"+err.Error(), "pixiu inject "+err.Error())
 	}
 	return err

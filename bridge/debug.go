@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,31 +14,32 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// Leave room for UTF-16 expansion and Pixiu's timeline in the Android
-// clipboard transaction. Only allocate the extra buffer during capture.
+// Android can save large reports via the document picker. Keep the smaller
+// limit for the iOS extension's response.
 const debugLimit = 360 * 1024
+const androidDebugLimit = 2 * 1024 * 1024
 
 var capturing atomic.Bool
 var attachDebug sync.Once
 
 type debugLine struct {
-	text string
-	flow *socketFlow
+	header, text string
+	flow         *socketFlow
 }
 
 func (line debugLine) size() int {
 	if line.flow != nil {
-		return len(line.text) + 172
+		return len(line.header) + len(line.text) + 196
 	}
-	return len(line.text)
+	return len(line.header) + len(line.text) + 1
 }
 
 var session struct {
 	sync.Mutex
-	lines          []debugLine
-	bytes, dropped int
-	deadline       *time.Timer
-	previous       logrus.Level
+	lines                 []debugLine
+	bytes, dropped, limit int
+	deadline              *time.Timer
+	previous              logrus.Level
 }
 
 type debugHook struct{}
@@ -51,16 +54,28 @@ func (debugHook) Fire(e *logrus.Entry) error {
 }
 
 func appendDebug(level, source, msg string) {
-	stamp := time.Now().UTC().Format("15:04:05.000Z")
-	line := debugLine{text: stamp + " " + level + " [" + source + "] " + strings.TrimSpace(msg)}
+	var flow *socketFlow
 	if t := owners.Load(); t != nil && source == "Mihomo" {
-		line.flow = t.match(msg)
+		flow = t.match(msg)
 	}
-	if line.size() > debugLimit {
+	appendFlow(level, source, msg, flow)
+}
+
+var singleLine = strings.NewReplacer("\n", " ", "\r", " ")
+
+func appendFlow(level, source, msg string, flow *socketFlow) {
+	// Only the bridge can populate the owner field before the source tag.
+	// Do not let embedded newlines create additional event headers.
+	line := debugLine{
+		header: time.Now().UTC().Format("15:04:05.000Z") + " " + level + " ",
+		text:   "[" + source + "] " + singleLine.Replace(strings.TrimSpace(msg)),
+		flow:   flow,
+	}
+	if line.size() > session.limit {
 		session.dropped++
 		return
 	}
-	for session.bytes+line.size() > debugLimit {
+	for session.bytes+line.size() > session.limit {
 		session.bytes -= session.lines[0].size()
 		session.lines[0] = debugLine{}
 		session.lines = session.lines[1:]
@@ -111,7 +126,9 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 		session.lines, session.bytes, session.dropped = nil, 0, 0
 		session.previous = logrus.GetLevel()
 		logrus.SetLevel(logrus.TraceLevel)
-		if lookup != nil {
+		session.limit = debugLimit
+		if lookup != nil || runtime.GOOS == "android" {
+			session.limit = androidDebugLimit
 			owners.Store(newOwners(lookup))
 		}
 		capturing.Store(true)
@@ -142,19 +159,27 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 		state = "stopped"
 	}
 	dropped := session.dropped
+	size := session.bytes
 	lines := append([]debugLine(nil), session.lines...)
 	session.Unlock()
 	var bufLines strings.Builder
+	bufLines.Grow(size)
 	for i, line := range lines {
 		if i > 0 {
 			bufLines.WriteByte('\n')
 		}
-		bufLines.WriteString(line.text)
+		bufLines.WriteString(line.header)
 		if line.flow != nil {
 			if label := line.flow.label.Load(); label != nil {
-				bufLines.WriteString(" · ")
+				bufLines.WriteString("[应用 ")
 				bufLines.WriteString(*label)
+				bufLines.WriteString("] ")
 			}
+		}
+		bufLines.WriteString(line.text)
+		if line.flow != nil {
+			bufLines.WriteString(" · #")
+			bufLines.WriteString(strconv.FormatUint(line.flow.id, 10))
 		}
 	}
 	output := bufLines.String()
@@ -163,4 +188,17 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 	}
 	buf, err := json.Marshal(map[string]string{"debug": state, "output": output})
 	return string(buf), err
+}
+
+// AndroidEvent supplements the packet trace with changes outside the VPN.
+// A late callback cannot restart a stopped session.
+func AndroidEvent(warning bool, message string) {
+	if !capturing.Load() {
+		return
+	}
+	level := "info"
+	if warning {
+		level = "warning"
+	}
+	recordDebug(level, "Android", message)
 }
