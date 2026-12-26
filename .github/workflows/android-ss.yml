@@ -5,6 +5,11 @@ name: android-ss
 # hold that WireGuard key at the same time.
 on:
   workflow_dispatch:
+    inputs:
+      baseline_run:
+        description: Optional successful native main run for a same-emulator memory comparison
+        type: string
+        required: false
 
 concurrency:
   group: netbird-peer-check
@@ -37,6 +42,34 @@ jobs:
           github-token: ${{ github.token }}
           path: signed
       - run: python3 native/android/audit.py signed/*.apk
+      - name: Verify the optional reference build came from main
+        if: inputs.baseline_run != ''
+        env:
+          RUN: ${{ inputs.baseline_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -er 'select(.path==".github/workflows/native.yml" and .head_branch=="main" and .event=="push" and .conclusion=="success") | .head_sha'
+      - uses: actions/download-artifact@v4
+        if: inputs.baseline_run != ''
+        with:
+          name: pixiu-nsh-signed
+          run-id: ${{ inputs.baseline_run }}
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Require the same APK signer for both builds
+        if: inputs.baseline_run != ''
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          fingerprint() {
+            "$signer" verify --print-certs "$1/pixiu-android-x86_64.apk" | grep 'certificate SHA-256 digest:'
+          }
+          current=$(fingerprint signed)
+          reference=$(fingerprint baseline)
+          test -n "$current" && test "$current" = "$reference"
       - uses: actions/setup-go@v5
         with:
           go-version-file: netbird/go.mod

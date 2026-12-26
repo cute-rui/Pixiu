@@ -51,3 +51,21 @@ func TestDebugCapture(t *testing.T) {
 		t.Fatal("captured events retained")
 	}
 }
+
+func TestStoppedCaptureReleasesFlowState(t *testing.T) {
+	t.Cleanup(func() { _, _ = DebugCommand("clear") })
+	_, _ = DebugCommand("start")
+	session.Lock()
+	appendFlow("info", "Pixiu", "sample", &socketFlow{id: 55})
+	session.Unlock()
+	once, _ := DebugCommand("stop")
+	again, _ := DebugCommand("read")
+	if once != again || !strings.Contains(once, "sample · #55") {
+		t.Fatal("completed report lost events")
+	}
+	session.Lock()
+	defer session.Unlock()
+	if session.lines != nil || session.bytes != 0 || session.stopped == "" {
+		t.Fatal("retained per-event state or lost the report")
+	}
+}

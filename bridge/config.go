@@ -40,24 +40,30 @@ type Runtime struct {
 // group named Pixiu and the only rule is MATCH,Pixiu. Profile rules otherwise
 // stay; mode is rule, so those rules decide what reaches the selected node.
 func ParseSubscription(raw []byte) (*Runtime, error) {
-	body, err := decodeSubscription(raw)
+	doc, err := decodeSubscription(raw)
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(body, &doc); err != nil || doc == nil {
-		return nil, errInvalidSub
+	group, nodes, err := NormalizeSubscription(doc)
+	if err != nil {
+		return nil, err
 	}
-	return buildRuntime(doc)
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	return &Runtime{YAML: out, Group: group, Nodes: nodes}, nil
 }
 
-func decodeSubscription(raw []byte) ([]byte, error) {
+// Reuse the document parsed during detection. Provider and rule lists can
+// dominate the memory needed for loading even a small number of proxies.
+func decodeSubscription(raw []byte) (map[string]any, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil, errInvalidSub
 	}
-	if isYAMLDocument(trimmed) {
-		return trimmed, nil
+	if doc := subscriptionDoc(trimmed); doc != nil {
+		return doc, nil
 	}
 	compact := bytes.Map(func(r rune) rune {
 		switch r {
@@ -67,31 +73,42 @@ func decodeSubscription(raw []byte) ([]byte, error) {
 			return r
 		}
 	}, trimmed)
-	decoded, err := base64.StdEncoding.DecodeString(string(compact))
-	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(string(compact))
+	encoding := base64.RawStdEncoding
+	if bytes.HasSuffix(compact, []byte("=")) {
+		encoding = base64.StdEncoding
 	}
-	if err != nil || !isYAMLDocument(bytes.TrimSpace(decoded)) {
+	decoded := make([]byte, encoding.DecodedLen(len(compact)))
+	n, err := encoding.Decode(decoded, compact)
+	if err != nil {
 		return nil, errInvalidSub
 	}
-	return decoded, nil
+	doc := subscriptionDoc(bytes.TrimSpace(decoded[:n]))
+	if doc == nil {
+		return nil, errInvalidSub
+	}
+	return doc, nil
 }
 
-func isYAMLDocument(b []byte) bool {
+func subscriptionDoc(b []byte) map[string]any {
 	var doc map[string]any
-	if err := yaml.Unmarshal(b, &doc); err != nil || doc == nil {
-		return false
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil
 	}
 	_, proxies := doc["proxies"]
 	_, groups := doc["proxy-groups"]
-	return proxies || groups
+	if !proxies && !groups {
+		return nil
+	}
+	return doc
 }
 
-func buildRuntime(doc map[string]any) (*Runtime, error) {
+// NormalizeSubscription edits the caller's decoded document in place. Mobile
+// hosts can add their IP-family policy without encoding and parsing it again.
+func NormalizeSubscription(doc map[string]any) (string, []Node, error) {
 	proxies := mapSlice(doc["proxies"])
 	concrete := concreteProxies(proxies)
 	if len(concrete) == 0 {
-		return nil, errNoProxies
+		return "", nil, errNoProxies
 	}
 
 	groups := mapSlice(doc["proxy-groups"])
@@ -179,11 +196,7 @@ func buildRuntime(doc map[string]any) (*Runtime, error) {
 	doc["mode"] = "rule"
 	doc["log-level"] = "info"
 
-	out, err := yaml.Marshal(doc)
-	if err != nil {
-		return nil, err
-	}
-	return &Runtime{YAML: out, Group: groupName, Nodes: nodes}, nil
+	return groupName, nodes, nil
 }
 
 func concreteProxies(items []map[string]any) []Node {

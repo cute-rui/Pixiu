@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import re
+from statistics import median
 import subprocess
 import time
 import uuid
@@ -14,7 +16,27 @@ app="io.github.cute_rui.pixiu"
 root=Path(os.environ["RUNNER_TEMP"])
 data="/data/user/0/"+app
 
-def setup():
+compare=Path("baseline/pixiu-android-x86_64.apk").is_file()
+
+def memory(phase):
+    # Only print aggregated numbers. Never save a heap dump, logcat, or the
+    # emulator's UI tree when the authenticated test profile is installed.
+    samples=[]
+    for _ in range(5):
+        time.sleep(1)
+        raw=adb("shell","dumpsys","meminfo",app).decode()
+        total=re.search(r"TOTAL(?: PSS)?:\s*(\d+)",raw)
+        if not total: raise RuntimeError("Missing process PSS")
+        sample={"PSS":int(total[1])}
+        for name in ("Java Heap","Native Heap","Graphics","Code","Private Other"):
+            value=re.search(r"^\s*"+name+r":\s*(\d+)",raw,re.M)
+            if value: sample[name]=int(value[1])
+        samples.append(sample)
+    result={key:median(s[key] for s in samples)/1024 for key in samples[0]}
+    print(f"Memory {phase} (MiB, median of five): "+", ".join(f"{k}={v:.1f}" for k,v in result.items()),flush=True)
+    return result["PSS"]
+
+def setup(build):
     # Secrets never appear in apk assets, command arguments or screenshots.
     os.umask(0o077)
     adb("shell","settings","put","system","screen_off_timeout","1800000")
@@ -29,13 +51,18 @@ def setup():
     profile=(root/"sjc-profile.yaml").read_text()
     if "    type: ss" not in profile:
         raise RuntimeError("Missing Shadowsocks test profile")
+    if compare:
+        # Identical, deterministic rule load. No extra network destinations.
+        rules="".join(f"  - DOMAIN,entry-{i}.example.invalid,DIRECT\n" for i in range(6000))
+        profile=profile.replace("  - MATCH,Proxy",rules+"  - MATCH,Proxy",1)
+        assert "entry-5999.example.invalid" in profile
     ET.SubElement(prefs,"string",name="profile").text=profile.replace("    type: ss","    type: ss\n    ip-version: ipv4",1)
     ET.SubElement(prefs,"string",name="localRules").text=json.dumps([
         {"domains":["api.example.org"],"target":"proxy","exact":True,"enabled":True},
         {"domains":["example.org","other.example"],"target":"reject","exact":False,"enabled":True},
     ])
     ET.ElementTree(prefs).write(root/"pixiu.native.xml", encoding="utf-8", xml_declaration=True)
-    adb("install","signed/pixiu-android-x86_64.apk")
+    adb("install",build+"/pixiu-android-x86_64.apk")
     uid=adb("shell","stat","-c","%u",data).decode().strip()
     assert uid.isdigit() and int(uid)>=10000
     for folder,filename in [("files","netbird.cfg"),("shared_prefs","pixiu.native.xml")]:
@@ -129,8 +156,8 @@ def switch_back_from_netbird():
                 return
     raise RuntimeError("Could not read the NetBird exit list")
 
-try:
-    setup()
+def connect(build):
+    setup(build)
     find("连接网络")
     if probe(): raise RuntimeError("Unexpected route before VPN consent")
     print("Baseline probe absent",flush=True)
@@ -143,6 +170,33 @@ try:
     find("sjc",True)
     find("出口已启用",attempts=24)
     expect_exit("Initial selection")
+    if not compare:
+        return
+    find("总览",True)
+    find("已连接")
+    time.sleep(5)
+    foreground=memory(build+" foreground")
+    pid=adb("shell","pidof",app).strip()
+    adb("shell","input","keyevent","KEYCODE_HOME")
+    time.sleep(22)
+    background=memory(build+" background")
+    expect_exit("Background "+build)
+    if not pid or pid!=adb("shell","pidof",app).strip():
+        raise RuntimeError("Process restarted during memory comparison")
+    adb("shell","am","start","-W","-n",app+"/io.netbird.client.PixiuActivity")
+    find("已连接")
+    return foreground,background
+
+try:
+    if compare:
+        baseline=connect("baseline")
+        adb("shell","am","force-stop",app)
+        adb("uninstall",app)
+        time.sleep(5)
+    current=connect("signed")
+    if compare:
+        for phase,old,new in zip(("foreground","background"),baseline,current):
+            print(f"Memory {phase} PSS delta {new-old:+.1f} MiB ({(new/old-1)*100:+.1f}%)", flush=True)
     find("设置",True)
     find("运行日志",True)
     find("调试模式",True)

@@ -281,7 +281,7 @@ pub fn home(s: State) -> AnyElement {
         )
         .child(resources::panel())
         .child(card().child(dynamic(move || {
-            let doc = Profile::parse(&s.profile.get()).ok();
+            let doc = s.profile.with(|raw| Profile::parse(raw).ok());
             let mode = match doc.as_ref().and_then(|p| p.0["mode"].as_str()) {
                 Some("global") => "全局代理",
                 Some("direct") => "全部直连",

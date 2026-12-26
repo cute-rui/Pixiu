@@ -33,6 +33,7 @@ type Engine struct {
 	suffixes   []string
 	mergedKey  string
 	applied    [sha256.Size]byte
+	source     [sha256.Size]byte
 	notice     string
 	packets    packetStack
 }
@@ -153,12 +154,21 @@ func (e *Engine) ApplySubscription(body []byte, previous string) (string, error)
 	if err := PrepareHome(""); err != nil {
 		return "", err
 	}
-	rt, err := ParseSubscription(body)
-	if err != nil {
-		return "", err
-	}
-	if err := e.apply(rt); err != nil {
-		return "", err
+	// A reconnect must still restore selection and the forwarding stack.
+	// Only reuse the parsed configuration if the underlay also matches.
+	source := sha256.Sum256(body)
+	e.mu.Lock()
+	reuse := e.running && e.source == source && e.mergedKey == e.underlayKeyLocked()
+	e.mu.Unlock()
+	if !reuse {
+		defer ReclaimMobileMemory()
+		rt, err := ParseSubscription(body)
+		if err != nil {
+			return "", err
+		}
+		if err := e.apply(rt, source); err != nil {
+			return "", err
+		}
 	}
 
 	if previous != "" && !e.hasNode(previous) {
@@ -174,7 +184,7 @@ func (e *Engine) ApplySubscription(body []byte, previous string) (string, error)
 	return e.nodesJSON(), nil
 }
 
-func (e *Engine) apply(rt *Runtime) error {
+func (e *Engine) apply(rt *Runtime, source [sha256.Size]byte) error {
 	merged, key, err := e.merged(rt.YAML)
 	if err != nil {
 		return err
@@ -182,6 +192,7 @@ func (e *Engine) apply(rt *Runtime) error {
 	sum := sha256.Sum256(merged)
 	e.mu.Lock()
 	if e.running && e.applied == sum {
+		e.source, e.mergedKey = source, key
 		e.mu.Unlock()
 		return nil
 	}
@@ -195,7 +206,10 @@ func (e *Engine) apply(rt *Runtime) error {
 	}
 
 	e.mu.Lock()
-	e.runtime = rt
+	// Selection needs only the node index. Do not pin the YAML (including
+	// credentials and rule data) for the life of the tunnel.
+	e.runtime = &Runtime{Group: rt.Group, Nodes: rt.Nodes}
+	e.source = source
 	e.group = rt.Group
 	e.running = true
 	e.selected = ""
@@ -317,6 +331,7 @@ func (e *Engine) Clear() {
 	e.mu.Lock()
 	e.selected = ""
 	e.mu.Unlock()
+	ReclaimMobileMemory()
 }
 
 // Stop shuts Mihomo down.

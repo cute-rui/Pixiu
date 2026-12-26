@@ -451,7 +451,7 @@ fn report(s: State, android: bool) -> AnyElement {
         }))
         .child(title("记录级别"))
         .child(dynamic(move || {
-            let doc = Profile::parse(&s.profile.get()).ok();
+            let doc = s.profile.with(|raw| Profile::parse(raw).ok());
             let selected = doc
                 .as_ref()
                 .and_then(|p| p.0["log-level"].as_str())

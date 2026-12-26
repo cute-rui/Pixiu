@@ -28,6 +28,11 @@ public final class PixiuVpn extends VPNService {
 
     @Override public IBinder onBind(Intent intent) { return session; }
 
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if(level>=TRIM_MEMORY_RUNNING_LOW) Android.pixiuTrimMemory();
+    }
+
     @Override public void onDestroy() {
         session.removeConnectionStateListener();
         session.removeServiceStateListener(session);
@@ -71,7 +76,10 @@ public final class PixiuVpn extends VPNService {
             DebugNetwork.vpn(false,state);
             if (!active.isEmpty()) return;
             long ticket = generation.get();
-            worker.execute(() -> restore(ticket, 0));
+            worker.execute(() -> {
+                restore(ticket, 0);
+                Android.pixiuTrimMemory();
+            });
         }
 
         private synchronized void restore(long ticket, int attempt) {

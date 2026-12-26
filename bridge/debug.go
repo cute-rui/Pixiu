@@ -37,6 +37,7 @@ func (line debugLine) size() int {
 var session struct {
 	sync.Mutex
 	lines                 []debugLine
+	stopped               string
 	bytes, dropped, limit int
 	deadline              *time.Timer
 	previous              logrus.Level
@@ -93,7 +94,7 @@ func recordDebug(level, source, msg string) {
 	}
 }
 
-func stopDebug() {
+func stopDebug(keep bool) {
 	if !capturing.Swap(false) {
 		return
 	}
@@ -105,7 +106,14 @@ func stopDebug() {
 	if logrus.GetLevel() == logrus.TraceLevel {
 		logrus.SetLevel(session.previous)
 	}
-	appendDebug("info", "Pixiu", "capture stopped")
+	if keep {
+		appendDebug("info", "Pixiu", "capture stopped")
+		// Keep one immutable report, not the per-event allocations, socket
+		// owners and linked flow index for the rest of the process lifetime.
+		session.stopped = formatReport(session.lines, session.bytes, session.dropped)
+	}
+	session.lines, session.bytes, session.dropped = nil, 0, 0
+	ReclaimMobileMemory()
 }
 
 // DebugCommand controls a process-local session. Never change the subscription,
@@ -122,8 +130,8 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 	session.Lock()
 	switch action {
 	case "start":
-		stopDebug()
-		session.lines, session.bytes, session.dropped = nil, 0, 0
+		stopDebug(false)
+		session.stopped = ""
 		session.previous = logrus.GetLevel()
 		logrus.SetLevel(logrus.TraceLevel)
 		session.limit = debugLimit
@@ -137,16 +145,17 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 		timer = time.AfterFunc(15*time.Minute, func() {
 			session.Lock()
 			if session.deadline == timer {
-				stopDebug()
+				stopDebug(true)
 			}
 			session.Unlock()
 		})
 		session.deadline = timer
 	case "stop":
-		stopDebug()
+		stopDebug(true)
 	case "clear":
-		stopDebug()
-		session.lines, session.bytes, session.dropped = nil, 0, 0
+		stopDebug(false)
+		ReclaimMobileMemory()
+		session.stopped = ""
 	case "read":
 	default:
 		session.Unlock()
@@ -155,15 +164,27 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 	state := "off"
 	if capturing.Load() {
 		state = "active"
-	} else if len(session.lines) > 0 {
+	} else if session.stopped != "" {
 		state = "stopped"
 	}
 	dropped := session.dropped
 	size := session.bytes
 	lines := append([]debugLine(nil), session.lines...)
+	output := session.stopped
 	session.Unlock()
+	if state == "active" {
+		output = formatReport(lines, size, dropped)
+	}
+	buf, err := json.Marshal(map[string]string{"debug": state, "output": output})
+	return string(buf), err
+}
+
+func formatReport(lines []debugLine, size, dropped int) string {
 	var bufLines strings.Builder
-	bufLines.Grow(size)
+	bufLines.Grow(size + 96)
+	if dropped > 0 {
+		fmt.Fprintf(&bufLines, "warning [Pixiu] buffer full, %d older events omitted\n", dropped)
+	}
 	for i, line := range lines {
 		if i > 0 {
 			bufLines.WriteByte('\n')
@@ -182,12 +203,7 @@ func debugCommand(action string, lookup OwnerLookup) (string, error) {
 			bufLines.WriteString(strconv.FormatUint(line.flow.id, 10))
 		}
 	}
-	output := bufLines.String()
-	if dropped > 0 {
-		output = fmt.Sprintf("warning [Pixiu] buffer full, %d older events omitted\n", dropped) + output
-	}
-	buf, err := json.Marshal(map[string]string{"debug": state, "output": output})
-	return string(buf), err
+	return bufLines.String()
 }
 
 // AndroidEvent supplements the packet trace with changes outside the VPN.

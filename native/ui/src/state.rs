@@ -269,10 +269,13 @@ impl State {
         self.message.set(err.to_string());
     }
     pub fn edit(self, leave: bool, change: impl FnOnce(&mut Profile) -> anyhow::Result<()>) {
-        let result = Profile::parse(&self.profile.get_untracked()).and_then(|mut p| {
-            change(&mut p)?;
-            p.yaml()
-        });
+        let result = self
+            .profile
+            .with_untracked(|raw| Profile::parse(raw))
+            .and_then(|mut p| {
+                change(&mut p)?;
+                p.yaml()
+            });
         match result {
             Ok(raw) => self.request("apply", &raw, leave),
             Err(e) => self.fail(e),
@@ -430,7 +433,7 @@ impl State {
             ("traffic", self.traffic),
         ] {
             if let Some(value) = v.get_mut(key) {
-                if key != "traffic" || current {
+                if (key != "traffic" || current) && signal.with_untracked(|old| old != &*value) {
                     signal.set(value.take());
                 }
             }
@@ -442,7 +445,9 @@ impl State {
             ("selected", self.selected),
         ] {
             if let Some(Value::String(value)) = v.get_mut(key) {
-                signal.set(std::mem::take(value));
+                if signal.with_untracked(|old| old != &*value) {
+                    signal.set(std::mem::take(value));
+                }
             }
         }
         if let Some(raw) = v["localRules"].as_str() {
@@ -515,29 +520,38 @@ impl State {
             }
             if state != "off" && current {
                 if let Some(Value::String(out)) = v.get_mut("output") {
-                    let merged = self.events.with_untracked(|timeline| {
+                    *out = self.events.with_untracked(|timeline| {
                         let mut events = out.lines().collect::<Vec<_>>();
                         events.extend(timeline.iter().map(String::as_str));
                         events.sort_by(|a, b| a.get(..13).cmp(&b.get(..13)));
-                        events.join("\n")
+                        let mut merged = format!(
+                            "info [Pixiu] {} · {} · UTC",
+                            pixiu_core::release::VERSION,
+                            std::env::consts::OS
+                        );
+                        merged.reserve(
+                            out.len() + timeline.iter().map(|e| e.len() + 1).sum::<usize>() + 1,
+                        );
+                        for event in events {
+                            merged.push('\n');
+                            merged.push_str(event);
+                        }
+                        merged
                     });
-                    *out = format!(
-                        "info [Pixiu] {} · {} · UTC\n{merged}",
-                        pixiu_core::release::VERSION,
-                        std::env::consts::OS
-                    );
                 }
             }
         }
         if current {
             if let Some(Value::String(out)) = v.get_mut("output") {
-                self.output.set(std::mem::take(out));
+                if self.output.with_untracked(|old| old != &*out) {
+                    self.output.set(std::mem::take(out));
+                }
             }
-            if let Some(filter) = v.get("appFilter") {
+            if let Some(filter) = v.get_mut("appFilter").map(Value::take) {
                 self.data.update(|data| {
-                    data["appFilter"] = filter.clone();
-                    if let Some(apps) = v.get("apps") {
-                        data["apps"] = apps.clone();
+                    data["appFilter"] = filter;
+                    if let Some(apps) = v.get_mut("apps") {
+                        data["apps"] = apps.take();
                     }
                 });
             }

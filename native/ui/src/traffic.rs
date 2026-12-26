@@ -306,7 +306,7 @@ fn mihomo_nodes(s: State) -> AnyElement {
         .into_element()
 }
 fn node_form(s: State, existing: String) -> AnyElement {
-    let doc = Profile::parse(&s.profile.get_untracked()).ok();
+    let doc = s.profile.with_untracked(|raw| Profile::parse(raw)).ok();
     let item = doc.as_ref().and_then(|p| {
         p.0["proxies"]
             .as_sequence()?
@@ -458,123 +458,124 @@ fn saved(s: State) -> AnyElement {
         .into_element()
 }
 fn policy(s: State) -> AnyElement {
-    view()
-        .gap_4()
-        .child(title("转发模式"))
-        .child(dynamic(move || {
-            let p = Profile::parse(&s.profile.get()).ok();
-            let mode = p
-                .as_ref()
-                .and_then(|p| p.0["mode"].as_str())
-                .unwrap_or("rule");
-            segment(vec![
-                (
-                    "规则",
-                    mode == "rule",
-                    Box::new(move || s.edit(false, |p| p.change("mode", "rule"))),
-                ),
-                (
-                    "全局",
-                    mode == "global",
-                    Box::new(move || s.edit(false, |p| p.change("mode", "global"))),
-                ),
-                (
-                    "直连",
-                    mode == "direct",
-                    Box::new(move || s.edit(false, |p| p.change("mode", "direct"))),
-                ),
-            ])
-        }))
-        .child(
-            card()
-                .child(dynamic(move || {
-                    let p = Profile::parse(&s.profile.get()).ok();
-                    let value = p
-                        .as_ref()
-                        .and_then(|p| p.0["dns"]["nameserver"][0].as_str())
-                        .unwrap_or("系统默认");
-                    link(s, Dns, "DNS 解析", value)
-                }))
-                .child(ANDROID.then(|| {
-                    view().child(line()).child(link(
-                        s,
-                        Apps,
-                        "应用分流",
-                        "按应用选择 VPN，快速切换情景",
-                    ))
-                }))
-                .child((!PHONE).then(|| {
-                    view().child(line()).child(dynamic(move || {
-                        let enabled = Profile::parse(&s.profile.get())
-                            .ok()
-                            .and_then(|p| p.0["tun"]["enable"].as_bool())
-                            .unwrap_or(false);
-                        row(
-                            "lock",
-                            "TUN 模式",
-                            "接管系统流量，需要网络管理权限",
-                            switch(enabled),
-                            move || s.edit(false, |p| p.toggle_tun(!enabled)),
-                        )
-                    }))
-                }))
-                .child(line())
-                .child(link(
-                    s,
-                    LocalRules,
-                    "临时规则组",
-                    "仅本机保存，可同时启用多组",
-                ))
-                .child(line())
-                .child(link(s, Advanced, "高级配置", "规则集、代理组与配置文件")),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(title("分流规则"))
-                .child(action("添加规则", false, move || s.open(NewRule))),
-        )
-        .child(dynamic(move || {
-            let p = Profile::parse(&s.profile.get()).ok();
-            let list = p
-                .as_ref()
-                .and_then(|p| p.0["rules"].as_sequence())
-                .cloned()
-                .unwrap_or_default();
-            let more = list.len() > 24;
-            card()
-                .children(list.into_iter().take(24).enumerate().map(|(index, r)| {
-                    let raw = r.as_str().unwrap_or("");
-                    let values: Vec<_> = raw.split(',').filter(|x| *x != "no-resolve").collect();
-                    let name = match values.first().copied() {
-                        Some("MATCH") => "其他流量",
-                        _ => values.get(1).copied().unwrap_or(raw),
-                    };
-                    let target = match values.last().copied() {
-                        Some("DIRECT") => "直连",
-                        Some("REJECT") => "拦截",
-                        Some(name) => name,
-                        _ => "—",
-                    };
-                    view()
-                        .child(row(
-                            "route",
-                            name,
-                            format!(
-                                "{}   ·   {}",
-                                values.first().copied().unwrap_or("规则"),
-                                target
-                            ),
-                            icon("next", MUTED, 16.),
-                            move || s.open(Confirm("rule", index.to_string())),
+    dynamic(move || {
+        let p = s.profile.with(|raw| Profile::parse(raw).ok());
+        view()
+            .gap_4()
+            .child(title("转发模式"))
+            .child({
+                let mode = p
+                    .as_ref()
+                    .and_then(|p| p.0["mode"].as_str())
+                    .unwrap_or("rule");
+                segment(vec![
+                    (
+                        "规则",
+                        mode == "rule",
+                        Box::new(move || s.edit(false, |p| p.change("mode", "rule"))),
+                    ),
+                    (
+                        "全局",
+                        mode == "global",
+                        Box::new(move || s.edit(false, |p| p.change("mode", "global"))),
+                    ),
+                    (
+                        "直连",
+                        mode == "direct",
+                        Box::new(move || s.edit(false, |p| p.change("mode", "direct"))),
+                    ),
+                ])
+            })
+            .child(
+                card()
+                    .child({
+                        let value = p
+                            .as_ref()
+                            .and_then(|p| p.0["dns"]["nameserver"][0].as_str())
+                            .unwrap_or("系统默认");
+                        link(s, Dns, "DNS 解析", value)
+                    })
+                    .child(ANDROID.then(|| {
+                        view().child(line()).child(link(
+                            s,
+                            Apps,
+                            "应用分流",
+                            "按应用选择 VPN，快速切换情景",
                         ))
-                        .child(line())
-                }))
-                .child(more.then(|| link(s, Editor("rules"), "查看全部规则", "按顺序编辑")))
-        }))
-        .into_element()
+                    }))
+                    .child((!PHONE).then(|| {
+                        view().child(line()).child({
+                            let enabled = p
+                                .as_ref()
+                                .and_then(|p| p.0["tun"]["enable"].as_bool())
+                                .unwrap_or(false);
+                            row(
+                                "lock",
+                                "TUN 模式",
+                                "接管系统流量，需要网络管理权限",
+                                switch(enabled),
+                                move || s.edit(false, |p| p.toggle_tun(!enabled)),
+                            )
+                        })
+                    }))
+                    .child(line())
+                    .child(link(
+                        s,
+                        LocalRules,
+                        "临时规则组",
+                        "仅本机保存，可同时启用多组",
+                    ))
+                    .child(line())
+                    .child(link(s, Advanced, "高级配置", "规则集、代理组与配置文件")),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(title("分流规则"))
+                    .child(action("添加规则", false, move || s.open(NewRule))),
+            )
+            .child({
+                let list = p
+                    .as_ref()
+                    .and_then(|p| p.0["rules"].as_sequence())
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let more = list.len() > 24;
+                card()
+                    .children(list.iter().take(24).enumerate().map(|(index, r)| {
+                        let raw = r.as_str().unwrap_or("");
+                        let values: Vec<_> =
+                            raw.split(',').filter(|x| *x != "no-resolve").collect();
+                        let name = match values.first().copied() {
+                            Some("MATCH") => "其他流量",
+                            _ => values.get(1).copied().unwrap_or(raw),
+                        };
+                        let target = match values.last().copied() {
+                            Some("DIRECT") => "直连",
+                            Some("REJECT") => "拦截",
+                            Some(name) => name,
+                            _ => "—",
+                        };
+                        view()
+                            .child(row(
+                                "route",
+                                name,
+                                format!(
+                                    "{}   ·   {}",
+                                    values.first().copied().unwrap_or("规则"),
+                                    target
+                                ),
+                                icon("next", MUTED, 16.),
+                                move || s.open(Confirm("rule", index.to_string())),
+                            ))
+                            .child(line())
+                    }))
+                    .child(more.then(|| link(s, Editor("rules"), "查看全部规则", "按顺序编辑")))
+            })
+    })
+    .into_element()
 }
 fn dns(s: State) -> AnyElement {
     let custom = signal(false);
@@ -583,7 +584,7 @@ fn dns(s: State) -> AnyElement {
         .gap_4()
         .child(title("上游解析器"))
         .child(dynamic(move || {
-            let profile = Profile::parse(&s.profile.get()).ok();
+            let profile = s.profile.with(|raw| Profile::parse(raw).ok());
             let current = profile
                 .as_ref()
                 .and_then(|p| p.0["dns"]["nameserver"][0].as_str())

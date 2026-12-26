@@ -58,6 +58,8 @@ Android 排查页面加载失败时，先开启调试，再回到目标应用复
 
 在“总览”的出口流量下方查看整机内存用量、总量和占用率。CPU 需要两次采样，约一秒后显示首次读数，随后约每四秒刷新。离开总览后停止采样。数据在本机读取，无需连接 VPN，无法获取的项目显示为“—”。
 
+移动端在订阅和网络环境都未变时复用已加载的配置。只有打开活动连接时才会读取逐条连接信息，应用分流关闭时无需加载已安装应用的图标。Android 按 Go 存活堆大小控制增长，iOS 保留扩展原有的回收设置。加载配置、退出调试等操作完成后会检查空闲内存，合并短时间内的回收请求。调试期间会额外保留日志，停止后仅保留可导出的报告。
+
 桌面和 iOS 显示整机 CPU 和 Pixiu 进程的 CPU，Android 显示 Pixiu 进程的 CPU。百分比按全部可用逻辑核心计算。Pixiu 内存按桌面常驻内存、Android 按比例分摊的内存（PSS）和 iOS 物理内存足迹统计，不包含独立运行的服务或 VPN 扩展。iOS 整机已用内存按活跃页、锁定页和压缩页合计。
 
 在终端运行 `pixiu resources` 可查看整机 CPU 和内存。由 Pixiu 启动的 Mihomo 正在运行时，命令还会单列它的 CPU 和内存。
@@ -124,3 +126,8 @@ _pixiu._tcp.mesh.example.org. 300 IN SRV 10 100 8443 profiles.example.org.
 ```
 
 目标需可解析，并使用有效的 HTTPS 证书。上例对应 `https://profiles.example.org:8443/pixiu.yaml`。端口为 443 时省略端口号。多条记录按优先级从低到高、同级权重从高到低排列。桌面 CLI 的 `pixiu discover` 输出首个可用地址。
+
+
+### Android memory comparison in Actions
+
+Pass a successful main `native` run ID as the optional `baseline_run` input to `android-ss`. The job verifies both APK signatures, installs each build on the same disposable API 30 emulator and connects through the same peer and exit. It adds 6,000 inert domain rules to both profiles, reports the median of five process PSS samples in each of the foreground and background, and probes the exit again while the UI is hidden. Only aggregate measurements are printed. Repeat under the same conditions to distinguish a small difference from allocator and emulator variation.

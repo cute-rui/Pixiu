@@ -352,3 +352,42 @@ func TestLogsRecordCoreEvents(t *testing.T) {
 	}
 	t.Fatalf("log buffer = %q", Logs())
 }
+
+func TestSubscriptionReuseRetainsNeitherYAMLNorStaleUnderlay(t *testing.T) {
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	t.Cleanup(e.Stop)
+	e.SetProtectFunc(func(int) bool { return true })
+	raw := []byte("proxies: [{name: test, type: http, server: 192.0.2.4, port: 8080}]")
+	apply := func() {
+		t.Helper()
+		if _, err := e.ApplySubscription(raw, "test"); err != nil {
+			t.Fatal(err)
+		}
+		if e.SelectedNode() != "test" || e.runtime == nil || e.runtime.YAML != nil {
+			t.Fatal("the node should remain selectable without retaining the document")
+		}
+	}
+	apply()
+	first := e.runtime
+	e.Clear()
+	apply()
+	if e.runtime != first {
+		t.Fatal("rebuilt identical configuration")
+	}
+	e.SetUnderlay("", []string{"1.1.1.1:1234"})
+	apply()
+	if e.runtime == first {
+		t.Fatal("underlay change ignored")
+	}
+	old := e.applied
+	if err := e.SetOverlayDNS("100.64.0.254", []string{"mesh.internal"}); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	if old == e.applied {
+		t.Fatal("resolver change ignored")
+	}
+}

@@ -80,12 +80,7 @@ func prepareExit(arg string) (string, string, error) {
 	if opts.IPv4Only {
 		// Normalize bare feeds first: their generated select group and MATCH
 		// rule must exist before prepending the IPv6 guard.
-		rt, err := bridge.ParseSubscription([]byte(request.Profile))
-		if err != nil {
-			return "", "", err
-		}
-		doc = nil
-		if err := yaml.Unmarshal(rt.YAML, &doc); err != nil {
+		if _, _, err := bridge.NormalizeSubscription(doc); err != nil {
 			return "", "", err
 		}
 		doc["ipv6"] = false
@@ -140,7 +135,7 @@ func PixiuControl(op, arg string) (string, error) {
 		buf, err := json.Marshal(totals)
 		return string(buf), err
 	case "connections":
-		buf, err := json.Marshal(statistic.DefaultManager.Snapshot())
+		buf, err := json.Marshal(connectionList())
 		return string(buf), err
 	case "close":
 		if conn := statistic.DefaultManager.Get(arg); conn != nil {
@@ -195,4 +190,58 @@ func PixiuControl(op, arg string) (string, error) {
 // PixiuDebugEvent receives the Android host's network and VPN lifecycle.
 func PixiuDebugEvent(warning bool, message string) {
 	bridge.AndroidEvent(warning, message)
+}
+
+// PixiuTrimMemory is non-blocking even when called from Android's main thread.
+func PixiuTrimMemory() { bridge.ReclaimMobileMemory() }
+
+// Send only the fields used for displaying, searching and closing a connection.
+// Do not marshal the engine's internal metadata or drop rows beyond the first
+// screen: the user can search all connections.
+type mobileConnection struct {
+	ID       string   `json:"id"`
+	Upload   int64    `json:"upload"`
+	Download int64    `json:"download"`
+	Rule     string   `json:"rule"`
+	Chains   []string `json:"chains"`
+	Metadata struct {
+		Host        string `json:"host,omitempty"`
+		Destination string `json:"destinationIP,omitempty"`
+		Port        uint16 `json:"destinationPort,string"`
+		Source      string `json:"sourceIP,omitempty"`
+		SourcePort  uint16 `json:"sourcePort,string,omitempty"`
+		Process     string `json:"process,omitempty"`
+		ProcessPath string `json:"processPath,omitempty"`
+		Network     string `json:"network,omitempty"`
+	} `json:"metadata"`
+}
+
+type mobileConnections struct {
+	Up          int64              `json:"uploadTotal"`
+	Down        int64              `json:"downloadTotal"`
+	Connections []mobileConnection `json:"connections"`
+}
+
+func connectionList() mobileConnections {
+	m := statistic.DefaultManager
+	var result mobileConnections
+	result.Up, result.Down = m.Total()
+	m.Range(func(c statistic.Tracker) bool {
+		info := c.Info()
+		row := mobileConnection{ID: c.ID(), Upload: info.UploadTotal.Load(), Download: info.DownloadTotal.Load(), Rule: info.Rule, Chains: info.Chain}
+		if meta := info.Metadata; meta != nil {
+			v := &row.Metadata
+			v.Host, v.Port, v.SourcePort = meta.Host, meta.DstPort, meta.SrcPort
+			if meta.DstIP.IsValid() {
+				v.Destination = meta.DstIP.String()
+			}
+			if meta.SrcIP.IsValid() {
+				v.Source = meta.SrcIP.String()
+			}
+			v.Process, v.ProcessPath, v.Network = meta.Process, meta.ProcessPath, meta.NetWork.String()
+		}
+		result.Connections = append(result.Connections, row)
+		return true
+	})
+	return result
 }

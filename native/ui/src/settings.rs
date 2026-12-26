@@ -366,7 +366,8 @@ fn confirm(s: State, op: &'static str, arg: String) -> AnyElement {
             .unwrap_or_default()
     } else if op == "rule" {
         let index = arg.parse::<usize>().unwrap_or_default();
-        Profile::parse(&s.profile.get_untracked())
+        s.profile
+            .with_untracked(|raw| Profile::parse(raw))
             .ok()
             .and_then(|p| p.0["rules"][index].as_str().map(str::to_string))
             .unwrap_or_default()

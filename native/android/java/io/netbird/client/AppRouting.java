@@ -49,8 +49,6 @@ final class AppRouting {
 
         switch (op) {
             case "apps":
-                // Icons cross the host boundary only when opening or refreshing the list.
-                result.put("apps", installedApps(context));
                 break;
             case "apps-save":
                 String name = arg.trim();
@@ -96,6 +94,12 @@ final class AppRouting {
             if (service != null) service.applySplitTunneling();
         }
 
+        // The all-apps mode never renders the catalog. Release it when leaving
+        // a filtered mode, and load it once on entering or refreshing one.
+        if (mode == Mode.OFF) result.put("apps",new JSONArray());
+        else if (op.equals("apps") || config.getMode()==Mode.OFF)
+            result.put("apps",installedApps(context));
+
         var shortcuts = new JSONArray();
         var names = scenes.keys();
         while (names.hasNext()) {
@@ -118,6 +122,9 @@ final class AppRouting {
         apps.sort(new ResolveInfo.DisplayNameComparator(pm));
         var items = new JSONArray();
         var seen = new HashSet<String>();
+        var bitmap = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
+        var canvas = new Canvas(bitmap);
+        var png = new ByteArrayOutputStream();
         for (var app : apps) {
             String id = app.activityInfo.packageName;
             if (id.equals(context.getPackageName()) || !seen.add(id) ||
@@ -125,18 +132,20 @@ final class AppRouting {
             var item = new JSONObject().put("name", app.loadLabel(pm).toString()).put("id", id);
             try {
                 var image = app.loadIcon(pm);
-                var bitmap = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
+                bitmap.eraseColor(0);
+                png.reset();
                 image.setBounds(0, 0, bitmap.getWidth(), bitmap.getHeight());
-                image.draw(new Canvas(bitmap));
-                var png = new ByteArrayOutputStream();
+                int save = canvas.save();
+                try { image.draw(canvas); }
+                finally { canvas.restoreToCount(save); }
                 if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
                     item.put("icon", "data:image/png;base64," + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP));
-                bitmap.recycle();
             } catch (RuntimeException ignored) {
                 // A missing or broken drawable must not hide the application.
             }
             items.put(item);
         }
+        bitmap.recycle();
         return items;
     }
 }

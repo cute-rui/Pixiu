@@ -111,6 +111,10 @@ public final class PixiuActivity extends Activity {
         super.onResume();
         worker.execute(() -> MDMBridge.refresh(this));
     }
+    @Override protected void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations() && vpn!=null) Android.pixiuTrimMemory();
+    }
     @Override protected void onDestroy() {
         if (exportReply!=null) exportReply.reject("已取消保存");
         exportReply=null;

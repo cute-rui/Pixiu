@@ -27,7 +27,7 @@ pub fn list(s: State) -> AnyElement {
     view()
         .gap_3()
         .child(dynamic(move || {
-            let profile = Profile::parse(&s.profile.get()).ok();
+            let profile = s.profile.with(|raw| Profile::parse(raw).ok());
             let mode = profile.as_ref().and_then(|p| p.0["mode"].as_str());
             match mode {
                 Some("global" | "direct") => {

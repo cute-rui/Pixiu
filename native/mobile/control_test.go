@@ -146,6 +146,17 @@ func TestTrafficWithoutDetails(t *testing.T) {
 
 func BenchmarkTraffic(b *testing.B) {
 	seedConnections(b)
+	b.Run("full-snapshot", func(b *testing.B) {
+		var raw string
+		for b.Loop() {
+			buf, err := json.Marshal(statistic.DefaultManager.Snapshot())
+			if err != nil {
+				b.Fatal(err)
+			}
+			raw = string(buf)
+		}
+		b.ReportMetric(float64(len(raw)), "bytes/response")
+	})
 	for _, op := range []string{"connections", "traffic"} {
 		b.Run(op, func(b *testing.B) {
 			var raw string
@@ -180,4 +191,37 @@ func TestLocalGroupsFollowDevice(t *testing.T) {
 	if _, err := PixiuControl("local-rules", "[]"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestMobileConnectionFieldsAndSize(t *testing.T) {
+	seedConnections(t)
+	c := statistic.DefaultManager.Get("test-150").Info()
+	c.Metadata.SrcIP = netip.MustParseAddr("100.64.0.1")
+	c.Metadata.DstIP = netip.MustParseAddr("192.0.2.7")
+	c.Metadata.SrcPort = 42522
+	c.Metadata.Process = "example"
+	c.DownloadTotal.Add(44)
+	c.UploadTotal.Add(89)
+	raw, err := PixiuControl("connections", "")
+	full, fullErr := json.Marshal(statistic.DefaultManager.Snapshot())
+	if err != nil || fullErr != nil || len(raw)*2 >= len(full) {
+		t.Fatalf("connection response = %d, full snapshot = %d, errors: %v %v", len(raw), len(full), err, fullErr)
+	}
+	var result mobileConnections
+	if err := json.Unmarshal([]byte(raw), &result); err != nil || len(result.Connections) != 200 {
+		t.Fatalf("missing rows: %v", err)
+	}
+	for _, row := range result.Connections {
+		if row.ID != "test-150" {
+			continue
+		}
+		m := row.Metadata
+		if m.Host != "example.org" || m.Port != 443 || m.Process != "example" || m.Destination != "192.0.2.7" ||
+			m.Source != "100.64.0.1" || m.SourcePort != 42522 || row.Download != 44 || row.Upload != 89 || row.Rule != "Match" ||
+			len(row.Chains) != 1 || row.Chains[0] != "Proxy" {
+			t.Fatalf("missing searchable or visible fields: %+v", row)
+		}
+		return
+	}
+	t.Fatal("connection ID needed for close not found")
 }
