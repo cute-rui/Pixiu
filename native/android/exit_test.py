@@ -18,22 +18,47 @@ data="/data/user/0/"+app
 
 compare=Path("baseline/pixiu-android-x86_64.apk").is_file()
 
+def framework_pss(pid):
+    raw=adb("shell","dumpsys","meminfo",pid).decode()
+    # The detail table starts with TOTAL and a number. The summary may
+    # instead use TOTAL:, TOTAL PSS:, or TOTAL PSS followed by whitespace.
+    total=re.search(r"^\s*TOTAL(?:\s+PSS)?\s*:?\s+(\d+)\b",raw,re.M)
+    if not total: return {}
+    sample={"PSS":int(total[1])}
+    for name in ("Java Heap","Native Heap","Graphics","Code","Private Other"):
+        value=re.search(r"^\s*"+name+r"\s*:\s*(\d+)",raw,re.M)
+        if value: sample[name]=int(value[1])
+    return sample
+
+def kernel_pss(pid):
+    raw=adb("shell","cat",f"/proc/{pid}/smaps_rollup").decode()
+    return {field.replace("Pss","PSS"):int(n) for field,n in
+        re.findall(r"^(Pss|Pss_Anon|Pss_File|SwapPss):\s+(\d+) kB",raw,re.M)}
+
+# Use the same accounting source for both packages and all four samples.
+reader=None
 def memory(phase):
-    # Only print aggregated numbers. Never save a heap dump, logcat, or the
-    # emulator's UI tree when the authenticated test profile is installed.
+    global reader
+    pid=adb("shell","pidof",app).decode().strip()
+    if not pid.isdigit(): raise RuntimeError("Expected one running Pixiu process")
     samples=[]
-    for _ in range(5):
+    for _ in range(10):
         time.sleep(1)
-        raw=adb("shell","dumpsys","meminfo",app).decode()
-        total=re.search(r"TOTAL(?: PSS)?:\s*(\d+)",raw)
-        if not total: raise RuntimeError("Missing process PSS")
-        sample={"PSS":int(total[1])}
-        for name in ("Java Heap","Native Heap","Graphics","Code","Private Other"):
-            value=re.search(r"^\s*"+name+r":\s*(\d+)",raw,re.M)
-            if value: sample[name]=int(value[1])
-        samples.append(sample)
-    result={key:median(s[key] for s in samples)/1024 for key in samples[0]}
-    print(f"Memory {phase} (MiB, median of five): "+", ".join(f"{k}={v:.1f}" for k,v in result.items()),flush=True)
+        for read in ([reader] if reader else [framework_pss,kernel_pss]):
+            try:
+                sample=read(pid)
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                continue
+            if sample.get("PSS",0)>0:
+                reader=read
+                samples.append(sample)
+                break
+        if len(samples)==5: break
+    if len(samples)!=5: raise RuntimeError("Missing five process PSS readings")
+    # Never save a heap dump, logcat, or the authenticated UI tree.
+    result={key:median(s[key] for s in samples)/1024 for key in set.intersection(*(set(s) for s in samples))}
+    print(f"Memory {phase} ({reader.__name__}, MiB, median of five): "+
+          ", ".join(f"{k}={result[k]:.1f}" for k in sorted(result)),flush=True)
     return result["PSS"]
 
 def setup(build):
