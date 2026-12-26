@@ -212,15 +212,22 @@ def connect(build):
     find("已连接")
     return foreground,background
 
+reference=os.environ.get("PIXIU_BASELINE_ONLY")=="1"
+numbers=root/"pixiu-memory.json"
 try:
+    if reference:
+        if not compare: raise RuntimeError("Missing reference APK")
+        samples=connect("baseline")
+        find("断开连接",True)
+        find("连接网络",attempts=30)
+        numbers.write_text(json.dumps({"reader":reader.__name__,"samples":samples}))
+        raise SystemExit(0)
     if compare:
-        baseline=connect("baseline")
-        adb("shell","am","force-stop",app)
-        adb("uninstall",app)
-        time.sleep(5)
+        baseline=json.loads(numbers.read_text())
+        reader={fn.__name__:fn for fn in (framework_pss,kernel_pss)}[baseline["reader"]]
     current=connect("signed")
     if compare:
-        for phase,old,new in zip(("foreground","background"),baseline,current):
+        for phase,old,new in zip(("foreground","background"),baseline["samples"],current):
             print(f"Memory {phase} PSS delta {new-old:+.1f} MiB ({(new/old-1)*100:+.1f}%)", flush=True)
     find("设置",True)
     find("运行日志",True)
@@ -276,5 +283,8 @@ try:
     switch_back_from_netbird()
 finally:
     subprocess.run(["adb","shell","pm","clear",app],capture_output=True)
-    for filename in ["device-material","peer-material","netbird.cfg","pixiu.native.xml","sjc-profile.yaml"]:
+    temporary=["netbird.cfg","pixiu.native.xml","peer-material"]
+    if not reference:
+        temporary.extend(["device-material","sjc-profile.yaml","pixiu-memory.json"])
+    for filename in temporary:
         (root/filename).unlink(missing_ok=True)

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline_run:
-        description: Optional successful native main run for a same-emulator memory comparison
+        description: Optional successful native main run for a same-runner memory comparison
         type: string
         required: false
 
@@ -92,13 +92,26 @@ jobs:
           ls -l /dev/kvm /dev/net/tun
           test -r /dev/kvm && test -w /dev/kvm
           test -r /dev/net/tun && test -w /dev/net/tun
-      - name: emulator
+      # Never hand off the VPN between two installs in a running guest.
+      # Start both builds with identical clean data, routes and DNS leases.
+      - name: Reference memory sample
+        if: inputs.baseline_run != ''
+        env:
+          PIXIU_BASELINE_ONLY: '1'
         uses: reactivecircus/android-emulator-runner@v2
-        with:
+        with: &guest
+          force-avd-creation: true
           api-level: 30
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -dns-server 8.8.8.8
+          emulator-options: -wipe-data -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -dns-server 8.8.8.8
           pre-emulator-launch-script: printf '\nhw.wifi=no\n' >> "${ANDROID_AVD_HOME}/test.avd/config.ini"
           script: bash .github/scripts/android-ss-emulator.sh
+
+      - name: emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with: *guest
+      - name: Remove temporary test profiles
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/{device-material,peer-material,netbird.cfg,pixiu.native.xml,sjc-profile.yaml}
