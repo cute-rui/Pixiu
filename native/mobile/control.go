@@ -123,7 +123,7 @@ func PixiuControl(op, arg string) (string, error) {
 		if err := yaml.Unmarshal([]byte(arg), &node); err != nil {
 			return "", errors.New("invalid proxy")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
 		defer cancel()
 		ms, err := bridge.TestNode(ctx, node)
 		if err != nil {
@@ -132,8 +132,14 @@ func PixiuControl(op, arg string) (string, error) {
 			var request *url.Error
 			var dns *net.DNSError
 			switch {
+			case errors.Is(err, bridge.ErrNodeTLSTimeout):
+				return `{"timeout":"tls"}`, nil
+			case errors.Is(err, bridge.ErrNodeResponseTimeout):
+				return `{"timeout":"response"}`, nil
+			case errors.Is(err, bridge.ErrNodeConnectTimeout):
+				return `{"timeout":"connect"}`, nil
 			case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout():
-				return `{"timeout":true}`, nil
+				return `{"timeout":"unknown"}`, nil
 			case errors.As(err, &cert):
 				return `{"failed":"tls"}`, nil
 			case errors.As(err, &dns):

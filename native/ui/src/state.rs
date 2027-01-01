@@ -363,7 +363,7 @@ impl State {
                     // Operation names are fixed. Arguments, output and error messages
                     // may carry credentials, private URLs or terminal content.
                     let (level, result) = if op == "test-node"
-                        && result.as_ref().is_ok_and(|v| v["timeout"] == true)
+                        && result.as_ref().is_ok_and(|v| v["timeout"].is_string())
                     {
                         ("warning", "timeout")
                     } else if result.is_ok() {
@@ -389,7 +389,13 @@ impl State {
                 self.pending.set(None);
                 if let Some(name) = testing {
                     let label = match &result {
-                        Ok(v) if v["timeout"] == true => "超时".to_owned(),
+                        Ok(v) if v["timeout"].is_string() => match v["timeout"].as_str() {
+                            Some("connect") => "连接超时",
+                            Some("tls") => "握手超时",
+                            Some("response") => "响应超时",
+                            _ => "超时",
+                        }
+                        .to_owned(),
                         Ok(v) if v["delay"].as_u64().is_some_and(|ms| ms > 0) => {
                             format!("{} ms", v["delay"])
                         }

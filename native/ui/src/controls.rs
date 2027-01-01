@@ -86,7 +86,7 @@ pub fn node_test(s: State, name: String) -> AnyElement {
             None => format!("测试节点 {name}"),
         };
         let result = result.unwrap_or_else(|| "测试".into());
-        let failed = matches!(result.as_str(), "超时" | "失败");
+        let failed = result.ends_with("超时") || result == "失败";
         let target = name.clone();
         let (busy, press) = feedback(move || {
             if cfg!(target_os = "ios") && !s.connected() {

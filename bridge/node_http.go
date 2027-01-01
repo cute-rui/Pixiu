@@ -2,13 +2,23 @@ package bridge
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter"
 	C "github.com/metacubex/mihomo/constant"
+)
+
+// Keep timeouts actionable without copying URLs or credentials into the UI.
+var (
+	ErrNodeConnectTimeout  = errors.New("proxy connection timeout")
+	ErrNodeTLSTimeout      = errors.New("proxy TLS timeout")
+	ErrNodeResponseTimeout = errors.New("proxy response timeout")
 )
 
 // Build a private adapter, even when a live selector exists. Loading a profile
@@ -51,17 +61,28 @@ func TestNode(ctx context.Context, node map[string]any) (int64, error) {
 	defer closeNode()
 	// A single blocked test site must not mark an otherwise usable exit
 	// offline. Measure only the successful request, through the same node.
-	first, cancel := context.WithTimeout(ctx, 4*time.Second)
-	ms, err := measureNode(first, client, "https://www.gstatic.com/generate_204")
+	first, cancel := context.WithTimeout(ctx, 6*time.Second)
+	ms, err := measureNode(first, client, "https://www.gstatic.com/generate_204", http.StatusNoContent)
 	cancel()
 	if err == nil || ctx.Err() != nil {
 		return ms, err
 	}
-	return measureNode(ctx, client, "https://cp.cloudflare.com/generate_204")
+	// This destination also works for IPv4-only relays without working DNS.
+	// Verify the certificate for the IP and never collect the trace body.
+	return measureNode(ctx, client, "https://1.1.1.1/cdn-cgi/trace", http.StatusOK)
 }
 
-func measureNode(ctx context.Context, client *http.Client, target string) (int64, error) {
+func measureNode(ctx context.Context, client *http.Client, target string, status int) (int64, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var stage atomic.Int32
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		TLSHandshakeStart: func() { stage.Store(1) },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err == nil {
+				stage.Store(2)
+			}
+		},
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return 0, err
@@ -69,10 +90,21 @@ func measureNode(ctx context.Context, client *http.Client, target string) (int64
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
+		var network net.Error
+		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout() {
+			switch stage.Load() {
+			case 1:
+				return 0, ErrNodeTLSTimeout
+			case 2:
+				return 0, ErrNodeResponseTimeout
+			default:
+				return 0, ErrNodeConnectTimeout
+			}
+		}
 		return 0, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
+	if resp.StatusCode != status {
 		return 0, errors.New("unexpected test response")
 	}
 	return max(1, time.Since(start).Milliseconds()), nil

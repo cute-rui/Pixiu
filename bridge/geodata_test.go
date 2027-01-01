@@ -142,10 +142,10 @@ func TestNodeHTTPThroughProxy(t *testing.T) {
 	}
 	defer stop()
 	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: target.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
-	if ms, err := measureNode(context.Background(), client, "https://example.com/ok"); err != nil || ms < 1 {
+	if ms, err := measureNode(context.Background(), client, "https://example.com/ok", 204); err != nil || ms < 1 {
 		t.Fatalf("probe %d %v", ms, err)
 	}
-	if _, err := measureNode(context.Background(), client, "https://example.com/redirect"); err == nil {
+	if _, err := measureNode(context.Background(), client, "https://example.com/redirect", 204); err == nil {
 		t.Fatal("redirect should not pass")
 	}
 	if _, err := TestNode(context.Background(), map[string]any{"type": "direct"}); err == nil {

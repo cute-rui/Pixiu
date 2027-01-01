@@ -202,9 +202,11 @@ def check_node_probe():
             if any(re.fullmatch(r"[1-9]\d* ms",v) for v in values):
                 find("出口已停用")
                 print("HTTPS node test succeeded without selecting an exit",flush=True)
-                return
-            if "失败" in values or "超时" in values:
-                reason="timeout" if "超时" in values else "failed"
+                return True
+            if "失败" in values or any(v.endswith("超时") for v in values):
+                reason=next((code for text,code in (("连接超时","connect-timeout"),
+                        ("握手超时","tls-timeout"),("响应超时","response-timeout"),("超时","timeout"))
+                        if text in values),"failed")
                 for text,code in (("测试站点证书验证失败","tls"),("无法解析节点地址","dns"),
                                   ("连接提前关闭","closed"),("节点连接失败，请检查内网和节点设置","network"),
                                   ("节点配置或测试响应无效","response"),("节点测试未完成，请重试","host")):
@@ -214,10 +216,13 @@ def check_node_probe():
                 if attempt<2:
                     time.sleep(2)
                     press(control)
+                    # Until the new measurement completes, the accessibility
+                    # label can still describe the last failed measurement.
+                    time.sleep(16)
                 break
         else:
             raise RuntimeError("No node result in the test button's text or accessibility label")
-    raise RuntimeError("HTTPS node test never returned a verified response")
+    return False
 
 def connect(build):
     setup(build)
@@ -230,8 +235,7 @@ def connect(build):
     time.sleep(5)
     find("出口",True)
     find("Mihomo",True)
-    if not compare:
-        check_node_probe()
+    passed = compare or check_node_probe()
     find("sjc",True)
     find("出口已启用",attempts=65)
     if not compare:
@@ -239,6 +243,8 @@ def connect(build):
             adb("shell","test","-s",data+"/files/mihomo/"+name)
         print("Clean install prepared GeoIP and ASN databases",flush=True)
     expect_exit("Initial selection")
+    if not passed:
+        raise RuntimeError("HTTPS node test failed before selection despite working SS forwarding")
     if not compare:
         return
     find("总览",True)

@@ -185,16 +185,16 @@ impl Desktop {
             .find(|item| item["name"].as_str() == Some(name))
             .context("节点不存在")?;
         let probe = Probe::new(self, node)?;
-        let client = agent(Some(&probe), 4, 0);
-        for url in [
-            "https://www.gstatic.com/generate_204",
-            "https://cp.cloudflare.com/generate_204",
+        let client = agent(Some(&probe), 8, 0);
+        for (url, status) in [
+            ("https://www.gstatic.com/generate_204", 204),
+            ("https://1.1.1.1/cdn-cgi/trace", 200),
         ] {
             let start = Instant::now();
             if client
                 .get(url)
                 .call()
-                .is_ok_and(|response| response.status() == 204)
+                .is_ok_and(|response| response.status() == status)
             {
                 return Ok(start.elapsed().as_millis().max(1));
             }
