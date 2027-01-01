@@ -220,7 +220,7 @@ public final class PixiuActivity extends Activity {
         var service=vpn;
         var policy=MDMBridge.restrictions(this);
         if (policy.features.disableNetworks &&
-                (op.endsWith("-exit")||op.endsWith("route")||op.equals("routes")||op.equals("store")||op.equals("apply")||op.equals("select")||op.equals("settings")||op.equals("save-local-rules")))
+                (op.endsWith("-exit")||op.endsWith("route")||op.equals("routes")||op.equals("store")||op.equals("apply")||op.equals("select")||op.equals("test-node")||op.equals("settings")||op.equals("save-local-rules")))
             throw new SecurityException();
         if(op.startsWith("ssh-")) return terminal.request(this,service,sshLogin,op,arg);
         if(op.equals("down")||op.equals("switch-profile")||op.equals("logout-profile")) terminal.disconnect();
@@ -257,7 +257,7 @@ public final class PixiuActivity extends Activity {
                     snapshot.put("output",service.pixiuLogs());
                 return snapshot;
             case "details": return result.put("output",service.pixiuSupportLog());
-            case "traffic": case "connections": case "close": case "settings":
+            case "test-node": case "traffic": case "connections": case "close": case "settings":
                 return Android.pixiuControl(op,arg);
             case "select-route": case "deselect-route":
             case "select-exit": case "deselect-exit":

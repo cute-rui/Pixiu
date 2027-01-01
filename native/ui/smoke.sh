@@ -3,6 +3,12 @@ set -euo pipefail
 export GSK_RENDERER=cairo
 export XDG_CONFIG_HOME="$RUNNER_TEMP/ui-smoke"
 mkdir -p "$XDG_CONFIG_HOME"
+mkdir -p "$XDG_CONFIG_HOME/pixiu-native"
+cat > "$XDG_CONFIG_HOME/pixiu-native/profile.yaml" <<'EOF'
+proxies:
+  - {name: West, type: http, server: proxy.example.org, port: 443}
+  - {name: Local, type: socks5, server: 192.0.2.1, port: 1080}
+EOF
 target/release/pixiu-ui &
 pid=$!
 trap 'kill "$pid" || true' EXIT

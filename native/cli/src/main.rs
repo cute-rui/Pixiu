@@ -80,6 +80,10 @@ enum Action {
     /// Read a YAML profile from stdin.
     Import,
     Nodes,
+    /// Measure HTTPS latency via a single proxy without changing the selection.
+    TestNode {
+        node: String,
+    },
     /// List named local Mihomo profiles.
     Profiles,
     /// Save the current profile under a new name.
@@ -320,6 +324,7 @@ fn main() -> Result<()> {
         }
         Action::Discover => println!("{}", d.discover()?),
         Action::Nodes => println!("{}", d.profile()?.nodes()),
+        Action::TestNode { node } => println!("{} ms", d.test_node(&node)?),
         Action::Select { group, node } => d.select(&group, &node)?,
         Action::Section { key, set } => {
             let mut p = d.profile()?;

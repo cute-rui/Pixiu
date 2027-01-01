@@ -78,6 +78,45 @@ fn indicator(busy: impl Fn() -> bool + Copy + 'static, color: u32) -> AnyElement
     .into_element()
 }
 
+pub fn node_test(s: State, name: String) -> AnyElement {
+    dynamic(move || {
+        let result = s.delays.with(|results| results.get(&name).cloned());
+        let label = match &result {
+            Some(value) => format!("测试节点 {name} · {value}"),
+            None => format!("测试节点 {name}"),
+        };
+        let result = result.unwrap_or_else(|| "测试".into());
+        let failed = matches!(result.as_str(), "超时" | "失败");
+        let target = name.clone();
+        let (busy, press) = feedback(move || {
+            if cfg!(target_os = "ios") && !s.connected() {
+                s.fail("请先在总览连接内网");
+            } else {
+                s.call("test-node", &target)
+            }
+        });
+        button()
+            .busy(busy)
+            .disabled(busy)
+            .accessibility_label(label)
+            .rounded(px(11.))
+            .bg(rgb(SOFT))
+            .py_3()
+            .px_2()
+            .active(|v| v.opacity(0.62))
+            .on_press(press)
+            .child(
+                text(result)
+                    .style_when(busy, |v| v.opacity(0.))
+                    .text_color(rgb(if failed { 0xb03c38 } else { TEAL }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.)),
+            )
+            .child(indicator(busy, TEAL))
+    })
+    .into_element()
+}
+
 pub fn glyph(key: &str, label: &'static str, f: impl Fn() + 'static) -> AnyElement {
     let (busy, press) = feedback(f);
     button()

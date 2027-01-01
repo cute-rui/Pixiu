@@ -181,6 +181,20 @@ def switch_back_from_netbird():
                 return
     raise RuntimeError("Could not read the NetBird exit list")
 
+def check_node_probe():
+    find("测试节点 sjc",True)
+    for _ in range(12):
+        time.sleep(0.8)
+        try:
+            labels=[n.get("content-desc","") for n in screen().iter("node")]
+        except (ET.ParseError, subprocess.CalledProcessError):
+            continue
+        if any(re.fullmatch(r"测试节点 sjc · [1-9]\d* ms",label) for label in labels):
+            find("出口已停用")
+            print("HTTPS node test succeeded without selecting an exit",flush=True)
+            return
+    raise RuntimeError("Missing successful HTTPS node test")
+
 def connect(build):
     setup(build)
     find("连接网络")
@@ -192,8 +206,14 @@ def connect(build):
     time.sleep(5)
     find("出口",True)
     find("Mihomo",True)
+    if not compare:
+        check_node_probe()
     find("sjc",True)
-    find("出口已启用",attempts=24)
+    find("出口已启用",attempts=65)
+    if not compare:
+        for name in ("geoip.metadb","ASN.mmdb"):
+            adb("shell","test","-s",data+"/files/mihomo/"+name)
+        print("Clean install prepared GeoIP and ASN databases",flush=True)
     expect_exit("Initial selection")
     if not compare:
         return

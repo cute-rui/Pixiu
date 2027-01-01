@@ -293,6 +293,7 @@ fn mihomo_nodes(s: State) -> AnyElement {
                                                     }
                                                 },
                                             )))
+                                            .child(node_test(s, edit.clone()))
                                             .child(glyph("settings", "编辑节点", move || {
                                                 s.open(AddNode(edit.clone()))
                                             })),
@@ -301,6 +302,7 @@ fn mihomo_nodes(s: State) -> AnyElement {
                             }),
                     )
                 }))
+                .child(note("测试通过指定节点访问 gstatic.com，显示 HTTPS 响应时间。点按结果可重测，当前出口保持不变。"))
                 .into_element()
         }))
         .into_element()

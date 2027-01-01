@@ -90,6 +90,18 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
 
 cli("select", "Pixiu", "Local")
 assert request() == b"socks"
+print("Verify a failed node probe reaches only that proxy and keeps the active exit",flush=True)
+contacted=threading.Event()
+class ProbeTarget(socketserver.StreamRequestHandler):
+    def handle(self):
+        if self.rfile.readline().startswith(b"CONNECT www.gstatic.com:443 "):
+            contacted.set()
+        self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+
+start(socketserver.TCPServer((IP,20103), ProbeTarget))
+failed=subprocess.run(["pixiu","test-node","East"],timeout=15,capture_output=True)
+assert contacted.is_set() and failed.returncode!=0
+assert request()==b"socks"
 cli("section", "rules", "--set", body='["IP-CIDR,127.0.0.1/32,DIRECT,no-resolve","MATCH,Pixiu"]')
 assert request() == b"direct"
 assert "20104" in cli("log")

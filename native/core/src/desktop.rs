@@ -1,5 +1,6 @@
 //! Desktop and CLI use the installed upstream programs, never a shell.
 use super::*;
+mod bootstrap;
 mod capture;
 use crate::local_rules::Groups;
 use anyhow::anyhow;
@@ -483,6 +484,9 @@ impl Desktop {
         )?;
         let path = self.dir.join("config.yaml");
         let yaml = runtime.yaml()?;
+        if live {
+            self.prepare_geo(p, &yaml)?;
+        }
         let old = if live { Some(read(&path, "")?) } else { None };
         save(&path, &yaml)?;
         if let Some(old) = old {
@@ -554,7 +558,9 @@ impl Desktop {
         {
             self.refresh()?;
         }
-        self.write_runtime(&self.profile()?, false)?;
+        let profile = self.profile()?;
+        self.prepare_geo(&profile, &profile.yaml()?)?;
+        self.write_runtime(&profile, false)?;
         let log_path = self.dir.join("mihomo.log");
         if !log_path.exists() {
             save(&log_path, "")?;

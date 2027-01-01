@@ -98,7 +98,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         func request(_ op: String, _ arg: String, reply: @escaping (Any?) -> Void) {
             let vpn = vm.networkExtensionAdapter
             if vm.mdmRestrictions.features.disableNetworks &&
-                ["save-local-rules","discover","store","apply","select","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
+                ["save-local-rules","discover","store","apply","select","test-node","routes","select-route","deselect-route"].contains(op) { reply(nil); return }
             switch op {
             case "resources":
                 reply(resourceSample())
@@ -278,7 +278,7 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                 }
             case "details":
                 vpn.sendPixiu("PixiuLogs") { answer in reply(answer.map { ["output":$0] }) }
-            case "traffic","connections","close":
+            case "test-node","traffic","connections","close":
                 vpn.sendPixiu("PixiuControl:" + op + ":" + arg) {reply($0)}
             case "local-rules":
                 guard let raw = try? localRules() else {reply(nil);return}

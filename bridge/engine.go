@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -197,7 +198,16 @@ func (e *Engine) apply(rt *Runtime, source [sha256.Size]byte) error {
 		return nil
 	}
 	e.mu.Unlock()
-	cfg, err := config.Parse(merged)
+	raw, err := config.UnmarshalRawConfig(merged)
+	if err != nil {
+		return fmt.Errorf("invalid subscription: %w", err)
+	}
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		if err := e.prepareGeo(raw, merged); err != nil {
+			return err
+		}
+	}
+	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return fmt.Errorf("invalid subscription: %w", err)
 	}

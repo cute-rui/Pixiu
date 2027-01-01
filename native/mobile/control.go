@@ -114,6 +114,22 @@ func prepareExit(arg string) (string, string, error) {
 // PixiuControl runs inside the VPN process on both platforms.
 func PixiuControl(op, arg string) (string, error) {
 	switch op {
+	case "test-node":
+		var node map[string]any
+		if err := yaml.Unmarshal([]byte(arg), &node); err != nil {
+			return "", errors.New("invalid proxy")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		ms, err := bridge.TestNode(ctx, node)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+				return `{"timeout":true}`, nil
+			}
+			return `{"failed":true}`, nil
+		}
+		buf, err := json.Marshal(map[string]int64{"delay": ms})
+		return string(buf), err
 	case "debug":
 		return bridge.DebugCommand(arg)
 	case "prepare":

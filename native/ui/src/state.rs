@@ -116,6 +116,7 @@ pub struct State {
     pub error: Signal<bool>,
     pub status: Signal<Value>,
     pub selected: Signal<String>,
+    pub delays: Signal<std::collections::HashMap<String, String>>,
     pub routes: Signal<Value>,
     pub netbird_tab: Signal<bool>,
     pub profile: Signal<String>,
@@ -142,6 +143,7 @@ impl State {
             error: signal(false),
             status: signal(Value::Null),
             selected: signal(String::new()),
+            delays: signal(Default::default()),
             routes: signal(json!([])),
             netbird_tab: signal(false),
             profile: signal(String::new()),
@@ -323,7 +325,23 @@ impl State {
         self.owner.run(|| {
             spawn(async move {
                 let start = std::time::Instant::now();
-                let result = if op == "open-release" {
+                let testing = (op == "test-node").then(|| arg.clone());
+                let result = if op == "test-node" && PHONE {
+                    // Pass one adapter to the VPN process. The saved profile may
+                    // have changed since the running engine was configured.
+                    let node = self.profile.with_untracked(|raw| {
+                        let profile = Profile::parse(raw).ok()?;
+                        let item = profile.0["proxies"]
+                            .as_sequence()?
+                            .iter()
+                            .find(|n| n["name"].as_str() == Some(arg.as_str()))?;
+                        serde_json::to_string(item).ok()
+                    });
+                    match node {
+                        Some(node) => port::execute(op, &node).await,
+                        None => Err("节点已变更，请刷新后重试".into()),
+                    }
+                } else if op == "open-release" {
                     if open_url(arg).await {
                         Ok(json!({}))
                     } else {
@@ -365,6 +383,18 @@ impl State {
                     return;
                 }
                 self.pending.set(None);
+                if let Some(name) = testing {
+                    let label = match &result {
+                        Ok(v) if v["timeout"] == true => "超时".to_owned(),
+                        Ok(v) if v["delay"].as_u64().is_some_and(|ms| ms > 0) => {
+                            format!("{} ms", v["delay"])
+                        }
+                        _ => "失败".to_owned(),
+                    };
+                    self.delays.update(|results| {
+                        results.insert(name, label);
+                    });
+                }
                 let moved = self.page.get_untracked() != from;
                 if moved {
                     self.refresh();
@@ -446,6 +476,9 @@ impl State {
         ] {
             if let Some(Value::String(value)) = v.get_mut(key) {
                 if signal.with_untracked(|old| old != &*value) {
+                    if key == "profile" {
+                        self.delays.update(|results| results.clear());
+                    }
                     signal.set(std::mem::take(value));
                 }
             }

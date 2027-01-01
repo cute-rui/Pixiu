@@ -225,3 +225,10 @@ func TestMobileConnectionFieldsAndSize(t *testing.T) {
 	}
 	t.Fatal("connection ID needed for close not found")
 }
+
+func TestNodeRejectsInvalidProxy(t *testing.T) {
+	out, err := PixiuControl("test-node", `{"name":"empty","type":"ss","password":"not-for-logs"}`)
+	if err != nil || out != `{"failed":true}` {
+		t.Fatal("expected safe failure without a direct probe")
+	}
+}

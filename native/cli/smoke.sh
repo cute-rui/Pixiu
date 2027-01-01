@@ -32,6 +32,11 @@ trap 'pixiu stop' EXIT
 echo "Check process identity, live controls and reload"
 pixiu start
 pixiu status | grep -q running
+# None of the fixture nodes are listening yet. Both files must arrive via
+# the final direct fallback and be reused across the subsequent restarts.
+test -s "$XDG_CONFIG_HOME/pixiu-native/geoip.metadb"
+test -s "$XDG_CONFIG_HOME/pixiu-native/ASN.mmdb"
+geo_inode=$(stat -c %i "$XDG_CONFIG_HOME/pixiu-native/geoip.metadb")
 usage=$(pixiu resources)
 grep -Eq '^Mihomo CPU +[<0-9.]+%' <<<"$usage"
 grep -Eq '^Mihomo RAM +[0-9.]+ MiB' <<<"$usage"
@@ -84,6 +89,7 @@ for i in {1..8}; do
     pixiu stop
     pixiu status | grep -q stopped
 done
+test "$geo_inode" = "$(stat -c %i "$XDG_CONFIG_HOME/pixiu-native/geoip.metadb")"
 trap - EXIT
 # The Rust CLI must forward upstream arguments and exit status unchanged.
 pixiu nb version | grep '0.85.1'

@@ -201,6 +201,7 @@ fn desktop(op: &str, arg: &str) -> anyhow::Result<Value> {
             d.apply(&p)?;
             return Ok(json!({"profile":p.yaml()?,"message":"配置已保存"}));
         }
+        "test-node" => return Ok(json!({"delay":d.test_node(arg)?})),
         "select" => {
             let p = d.profile()?;
             let group = if p.0["mode"].as_str() == Some("global") {
@@ -523,6 +524,10 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
     let mut result = host_call("pixiu", request)
         .await
         .map_err(|e| e.to_string())?;
+    if op == "test-node" {
+        return serde_json::from_str(result.as_str().unwrap_or(""))
+            .map_err(|_| "节点测试未完成，请重试".into());
+    }
     if matches!(result["debug"].as_str(), Some("active" | "stopped")) {
         let text = result["output"].take();
         result["output"] = pixiu_core::diagnostics::scrub(text.as_str().unwrap_or("")).into();
