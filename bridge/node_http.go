@@ -49,7 +49,15 @@ func TestNode(ctx context.Context, node map[string]any) (int64, error) {
 		return 0, err
 	}
 	defer closeNode()
-	return measureNode(ctx, client, "https://www.gstatic.com/generate_204")
+	// A single blocked test site must not mark an otherwise usable exit
+	// offline. Measure only the successful request, through the same node.
+	first, cancel := context.WithTimeout(ctx, 4*time.Second)
+	ms, err := measureNode(first, client, "https://www.gstatic.com/generate_204")
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return ms, err
+	}
+	return measureNode(ctx, client, "https://cp.cloudflare.com/generate_204")
 }
 
 func measureNode(ctx context.Context, client *http.Client, target string) (int64, error) {

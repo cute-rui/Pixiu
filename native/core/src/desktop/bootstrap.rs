@@ -96,6 +96,42 @@ struct Database {
     required: bool,
 }
 
+// Scan the top-level protobuf record lengths so even a truncated tail after
+// the CN entry cannot be committed as a complete database.
+fn valid_list(file: fs::File, mut remaining: u64) -> Result<bool> {
+    let mut reader = std::io::BufReader::new(file);
+    let mut cn = false;
+    let mut tag = [0u8];
+    while remaining != 0 {
+        reader.read_exact(&mut tag)?;
+        if tag[0] != 10 {
+            return Ok(false);
+        }
+        remaining -= 1;
+        let mut size = 0u64;
+        for shift in [0, 7, 14, 21] {
+            reader.read_exact(&mut tag)?;
+            remaining -= 1;
+            size |= u64::from(tag[0] & 127) << shift;
+            if tag[0] < 128 {
+                break;
+            }
+        }
+        if tag[0] >= 128 || size < 4 || size > remaining {
+            return Ok(false);
+        }
+        let mut prefix = [0u8; 4];
+        reader.read_exact(&mut prefix)?;
+        if prefix[0] != 10 {
+            return Ok(false);
+        }
+        cn |= prefix.eq_ignore_ascii_case(b"\x0a\x02CN");
+        reader.seek_relative((size - 4) as i64)?;
+        remaining -= size;
+    }
+    Ok(cn)
+}
+
 impl Database {
     fn valid(&self, path: &Path) -> bool {
         let Ok(mut f) = fs::File::open(path) else {
@@ -104,12 +140,11 @@ impl Database {
         let Ok(size) = f.metadata().map(|m| m.len()) else {
             return false;
         };
-        if size < 8 || size > 128 << 20 {
+        if size < 6 || size > 128 << 20 {
             return false;
         }
         if self.dat {
-            let mut first = [0u8; 1];
-            return f.read_exact(&mut first).is_ok() && first[0] == 10;
+            return valid_list(f, size).unwrap_or(false);
         }
         // MaxMind DB metadata is in the final 128 KiB.
         let mut tail = Vec::new();
@@ -150,14 +185,21 @@ impl Desktop {
             .find(|item| item["name"].as_str() == Some(name))
             .context("节点不存在")?;
         let probe = Probe::new(self, node)?;
-        let client = agent(Some(&probe), 8, 0);
-        let start = Instant::now();
-        let response = client
-            .get("https://www.gstatic.com/generate_204")
-            .call()
-            .map_err(|_| anyhow!("节点测试失败，请检查网络和节点设置"))?;
-        ensure!(response.status() == 204, "节点未返回预期响应");
-        Ok(start.elapsed().as_millis().max(1))
+        let client = agent(Some(&probe), 4, 0);
+        for url in [
+            "https://www.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204",
+        ] {
+            let start = Instant::now();
+            if client
+                .get(url)
+                .call()
+                .is_ok_and(|response| response.status() == 204)
+            {
+                return Ok(start.elapsed().as_millis().max(1));
+            }
+        }
+        bail!("节点测试失败，请检查网络和节点设置")
     }
 
     fn missing_databases(&self, p: &Profile, yaml: &str) -> Vec<Database> {
@@ -173,8 +215,9 @@ impl Desktop {
                 .find(|n| aliases.iter().any(|a| n.eq_ignore_ascii_case(a)))
                 .map(String::as_str)
                 .unwrap_or(aliases[0]);
-            let url=p.0["geox-url"][key].as_str().map(str::to_owned).unwrap_or_else(||
-                format!("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/{remote}"));
+            let url = p.0["geox-url"][key].as_str().map(str::to_owned).unwrap_or_else(|| {
+                format!("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/{remote}")
+            });
             Database {
                 path: self.dir.join(name),
                 url,
@@ -240,4 +283,20 @@ impl Desktop {
         }
         Ok(())
     }
+}
+
+#[test]
+fn detects_incomplete_dat_even_after_cn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("GeoIP.dat");
+    let db = Database {
+        path,
+        url: String::new(),
+        dat: true,
+        required: true,
+    };
+    fs::write(&db.path, b"\x0a\x04\x0a\x02CN\x0a\x04\x0a\x02US").unwrap();
+    assert!(db.valid(&db.path));
+    fs::write(&db.path, b"\x0a\x04\x0a\x02CN\x0a\x04\x0a\x02U").unwrap();
+    assert!(!db.valid(&db.path));
 }

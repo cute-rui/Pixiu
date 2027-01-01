@@ -182,18 +182,42 @@ def switch_back_from_netbird():
     raise RuntimeError("Could not read the NetBird exit list")
 
 def check_node_probe():
-    find("测试节点 sjc",True)
-    for _ in range(12):
-        time.sleep(0.8)
-        try:
-            labels=[n.get("content-desc","") for n in screen().iter("node")]
-        except (ET.ParseError, subprocess.CalledProcessError):
-            continue
-        if any(re.fullmatch(r"测试节点 sjc · [1-9]\d* ms",label) for label in labels):
-            find("出口已停用")
-            print("HTTPS node test succeeded without selecting an exit",flush=True)
-            return
-    raise RuntimeError("Missing successful HTTPS node test")
+    # A connected management session can precede the peer's first handshake.
+    # Exercise the visible retry action. Never dump the authenticated UI.
+    label="测试节点 sjc"
+    find(label,True)
+    for attempt in range(3):
+        for _ in range(10):
+            time.sleep(0.8)
+            try:
+                ui=screen()
+            except (ET.ParseError, subprocess.CalledProcessError):
+                continue
+            control=next((n for n in ui.iter("node") if any(
+                n.get(k,"").startswith(label) for k in ("text","content-desc"))),None)
+            if control is None:
+                continue
+            values={" ".join(n.get(k,"").split()).removeprefix(label+" · ")
+                    for n in control.iter("node") for k in ("text","content-desc")}
+            if any(re.fullmatch(r"[1-9]\d* ms",v) for v in values):
+                find("出口已停用")
+                print("HTTPS node test succeeded without selecting an exit",flush=True)
+                return
+            if "失败" in values or "超时" in values:
+                reason="timeout" if "超时" in values else "failed"
+                for text,code in (("测试站点证书验证失败","tls"),("无法解析节点地址","dns"),
+                                  ("连接提前关闭","closed"),("节点连接失败，请检查内网和节点设置","network"),
+                                  ("节点配置或测试响应无效","response"),("节点测试未完成，请重试","host")):
+                    if any(n.get(k)==text for n in ui.iter("node") for k in ("text","content-desc")):
+                        reason=code
+                print("HTTPS node test",attempt+1,reason,flush=True)
+                if attempt<2:
+                    time.sleep(2)
+                    press(control)
+                break
+        else:
+            raise RuntimeError("No node result in the test button's text or accessibility label")
+    raise RuntimeError("HTTPS node test never returned a verified response")
 
 def connect(build):
     setup(build)

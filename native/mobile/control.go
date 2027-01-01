@@ -3,8 +3,12 @@ package android
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -123,10 +127,24 @@ func PixiuControl(op, arg string) (string, error) {
 		defer cancel()
 		ms, err := bridge.TestNode(ctx, node)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			var network net.Error
+			var cert *tls.CertificateVerificationError
+			var request *url.Error
+			var dns *net.DNSError
+			switch {
+			case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout():
 				return `{"timeout":true}`, nil
+			case errors.As(err, &cert):
+				return `{"failed":"tls"}`, nil
+			case errors.As(err, &dns):
+				return `{"failed":"dns"}`, nil
+			case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+				return `{"failed":"closed"}`, nil
+			case errors.As(err, &request):
+				return `{"failed":"network"}`, nil
+			default:
+				return `{"failed":"response"}`, nil
 			}
-			return `{"failed":true}`, nil
 		}
 		buf, err := json.Marshal(map[string]int64{"delay": ms})
 		return string(buf), err

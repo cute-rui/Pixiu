@@ -302,7 +302,9 @@ fn mihomo_nodes(s: State) -> AnyElement {
                             }),
                     )
                 }))
-                .child(note("测试通过指定节点访问 gstatic.com，显示 HTTPS 响应时间。点按结果可重测，当前出口保持不变。"))
+                .child(note(
+                    "通过节点测试 HTTPS 响应时间。点按结果可重测，不会切换出口。",
+                ))
                 .into_element()
         }))
         .into_element()

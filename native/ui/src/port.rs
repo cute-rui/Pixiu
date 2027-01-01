@@ -525,8 +525,19 @@ pub async fn execute(op: &'static str, arg: &str) -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?;
     if op == "test-node" {
-        return serde_json::from_str(result.as_str().unwrap_or(""))
-            .map_err(|_| "节点测试未完成，请重试".into());
+        let probe: Value = serde_json::from_str(result.as_str().unwrap_or(""))
+            .map_err(|_| "节点测试未完成，请重试".to_owned())?;
+        if let Some(reason) = probe["failed"].as_str() {
+            return Err(match reason {
+                "tls" => "测试站点证书验证失败",
+                "dns" => "无法解析节点地址",
+                "closed" => "连接提前关闭",
+                "network" => "节点连接失败，请检查内网和节点设置",
+                _ => "节点配置或测试响应无效",
+            }
+            .into());
+        }
+        return Ok(probe);
     }
     if matches!(result["debug"].as_str(), Some("active" | "stopped")) {
         let text = result["output"].take();

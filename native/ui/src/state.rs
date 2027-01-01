@@ -362,7 +362,11 @@ impl State {
                 {
                     // Operation names are fixed. Arguments, output and error messages
                     // may carry credentials, private URLs or terminal content.
-                    let (level, result) = if result.is_ok() {
+                    let (level, result) = if op == "test-node"
+                        && result.as_ref().is_ok_and(|v| v["timeout"] == true)
+                    {
+                        ("warning", "timeout")
+                    } else if result.is_ok() {
                         ("info", "ok")
                     } else {
                         ("error", "failed")

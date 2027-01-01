@@ -228,7 +228,7 @@ func TestMobileConnectionFieldsAndSize(t *testing.T) {
 
 func TestNodeRejectsInvalidProxy(t *testing.T) {
 	out, err := PixiuControl("test-node", `{"name":"empty","type":"ss","password":"not-for-logs"}`)
-	if err != nil || out != `{"failed":true}` {
+	if err != nil || out != `{"failed":"response"}` {
 		t.Fatal("expected safe failure without a direct probe")
 	}
 }
