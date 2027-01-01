@@ -17,6 +17,8 @@ root=Path(os.environ["RUNNER_TEMP"])
 data="/data/user/0/"+app
 
 compare=Path("baseline/pixiu-android-x86_64.apk").is_file()
+fixture=os.environ.get("PIXIU_RUNNER_EXIT")=="1"
+exit_name="runner" if fixture else "sjc"
 
 def framework_pss(pid):
     raw=adb("shell","dumpsys","meminfo",pid).decode()
@@ -76,6 +78,11 @@ def setup(build):
     profile=(root/"sjc-profile.yaml").read_text()
     if "    type: ss" not in profile:
         raise RuntimeError("Missing Shadowsocks test profile")
+    if fixture:
+        # Give bootstrap a dead first choice. The real SS listener is
+        # reachable only via adb reverse, never exposed on the network.
+        profile=profile.replace("name: sjc","name: runner").replace("- sjc\n","- runner\n")
+        profile=profile.replace("proxies:\n","proxies:\n  - {name: unavailable, type: http, server: 127.0.0.1, port: 1}\n",1)
     if compare:
         # Identical, deterministic rule load. No extra network destinations.
         rules="".join(f"  - DOMAIN,entry-{i}.example.invalid,DIRECT\n" for i in range(6000))
@@ -176,7 +183,7 @@ def switch_back_from_netbird():
                 else:
                     raise RuntimeError("Failed to hand off to a NetBird default route")
                 find("Mihomo",True)
-                find("sjc",True)
+                find(exit_name,True)
                 expect_exit("NetBird to Mihomo")
                 return
     raise RuntimeError("Could not read the NetBird exit list")
@@ -184,7 +191,7 @@ def switch_back_from_netbird():
 def check_node_probe():
     # A connected management session can precede the peer's first handshake.
     # Exercise the visible retry action. Never dump the authenticated UI.
-    label="测试节点 sjc"
+    label="测试节点 "+exit_name
     find(label,True)
     for attempt in range(3):
         for _ in range(10):
@@ -224,6 +231,32 @@ def check_node_probe():
             raise RuntimeError("No node result in the test button's text or accessibility label")
     return False
 
+def peer_diagnostics():
+    # Report only the CI exit's state. Never expose the peer list, logcat,
+    # the private endpoint or any account credentials.
+    find("内网",True)
+    for _ in range(6):
+        time.sleep(1)
+        ui=screen()
+        box=next((n for n in ui.iter("node") if n.get("class")=="android.widget.EditText"),None)
+        if box is not None:
+            press(box)
+            adb("shell","input","text","sjc")
+            if b"mInputShown=true" in adb("shell","dumpsys","input_method"):
+                adb("shell","input","keyevent","KEYCODE_BACK")
+            break
+    for _ in range(5):
+        time.sleep(1)
+        for row in screen().iter("node"):
+            if row.get("content-desc","").lower().split(".")[0]!="sjc":
+                continue
+            values={n.get(k) for n in row.iter("node") for k in ("text","content-desc")}
+            for label,state in (("已连接","connected"),("正在连接","connecting"),("空闲","idle"),("未连接","disconnected")):
+                if label in values:
+                    print("NetBird CI exit peer state:",state,flush=True)
+                    return
+    print("NetBird CI exit peer state unavailable",flush=True)
+
 def connect(build):
     setup(build)
     find("连接网络")
@@ -236,12 +269,21 @@ def connect(build):
     find("出口",True)
     find("Mihomo",True)
     passed = compare or check_node_probe()
-    find("sjc",True)
+    if not passed and not fixture:
+        peer_diagnostics()
+        find("出口",True)
+        find("Mihomo",True)
+    find(exit_name,True)
     find("出口已启用",attempts=65)
     if not compare:
         for name in ("geoip.metadb","ASN.mmdb"):
             adb("shell","test","-s",data+"/files/mihomo/"+name)
         print("Clean install prepared GeoIP and ASN databases",flush=True)
+        if fixture:
+            traffic=(root/"runner-ss.log").read_text(errors="replace")
+            if "github.com:443" not in traffic or "githubusercontent.com:443" not in traffic:
+                raise RuntimeError("Missing database requests through runner Shadowsocks")
+            print("Runner Shadowsocks carried GitHub database requests and redirects",flush=True)
     expect_exit("Initial selection")
     if not passed:
         raise RuntimeError("HTTPS node test failed before selection despite working SS forwarding")

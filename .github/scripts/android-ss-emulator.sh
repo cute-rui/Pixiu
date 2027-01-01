@@ -73,4 +73,15 @@ else
   echo "management tcp failed"
 fi
 
+if [ "${PIXIU_RUNNER_EXIT:-0}" = 1 ]; then
+  umask 077
+  mkdir -p "$RUNNER_TEMP/runner-ss"
+  runner-core/Pixiu/mihomo -d "$RUNNER_TEMP/runner-ss" -f "$RUNNER_TEMP/runner-ss.yaml" > "$RUNNER_TEMP/runner-ss.log" 2>&1 &
+  listener=$!
+  trap 'kill "$listener" || true; wait "$listener" || true' EXIT
+  adb reverse tcp:8388 tcp:8388
+  sleep 1
+  kill -0 "$listener"
+  echo "Using the runner loopback exit, independent of sjc"
+fi
 python3 native/android/exit_test.py

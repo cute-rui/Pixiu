@@ -6,6 +6,10 @@ name: android-ss
 on:
   workflow_dispatch:
     inputs:
+      runner_exit:
+        description: Use a disposable loopback Shadowsocks server to isolate CI peer outages
+        type: boolean
+        default: false
       baseline_run:
         description: Optional successful native main run for a same-runner memory comparison
         type: string
@@ -21,9 +25,11 @@ permissions:
 
 jobs:
   exit:
-    name: exit
+    name: ${{ inputs.runner_exit && 'runner-ss' || 'exit' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      PIXIU_RUNNER_EXIT: ${{ inputs.runner_exit && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Locate signed packages built from this exact revision
@@ -42,6 +48,16 @@ jobs:
           github-token: ${{ github.token }}
           path: signed
       - run: python3 native/android/audit.py signed/*.apk
+      - uses: actions/download-artifact@v4
+        if: inputs.runner_exit
+        with:
+          name: pixiu-native-ubuntu-24.04
+          run-id: ${{ steps.native.outputs.id }}
+          github-token: ${{ github.token }}
+          path: runner-core
+      - name: Extract the pinned, headless listener
+        if: inputs.runner_exit
+        run: tar -xzf runner-core/pixiu-linux-amd64.tar.gz -C runner-core Pixiu/mihomo
       - name: Verify the optional reference build came from main
         if: inputs.baseline_run != ''
         env:
@@ -80,7 +96,7 @@ jobs:
         env:
           NB_SETUP_KEY: ${{ secrets.NETBIRD_SETUP_KEY }}
           NB_MGMT_URL: ${{ secrets.NETBIRD_MANAGEMENT_URL }}
-          NB_SS_PASSWORD: ${{ secrets.NETBIRD_SS_PASSWORD }}
+          NB_SS_PASSWORD: ${{ !inputs.runner_exit && secrets.NETBIRD_SS_PASSWORD || '' }}
           GOPROXY: https://proxy.golang.org,direct
         run: bash .github/scripts/prepare-sjc-profile.sh
       - name: enable kvm
@@ -114,4 +130,4 @@ jobs:
         with: *guest
       - name: Remove temporary test profiles
         if: always()
-        run: rm -f "$RUNNER_TEMP"/{device-material,peer-material,netbird.cfg,pixiu.native.xml,sjc-profile.yaml}
+        run: rm -f "$RUNNER_TEMP"/{device-material,peer-material,netbird.cfg,pixiu.native.xml,sjc-profile.yaml,runner-ss.yaml,runner-ss.log}
