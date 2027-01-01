@@ -97,7 +97,15 @@ def setup(build):
     adb("install",build+"/pixiu-android-x86_64.apk")
     uid=adb("shell","stat","-c","%u",data).decode().strip()
     assert uid.isdigit() and int(uid)>=10000
-    for folder,filename in [("files","netbird.cfg"),("shared_prefs","pixiu.native.xml")]:
+    inputs=[("files","netbird.cfg"),("shared_prefs","pixiu.native.xml")]
+    if not fixture:
+        # Keep the same peer and port. Allow NetBird to negotiate P2P as
+        # well as relay when the runner cannot use a forced relay route.
+        options=ET.Element("map")
+        ET.SubElement(options,"boolean",name="isConnectionForceRelayed",value="false")
+        ET.ElementTree(options).write(root/"netbird.xml",encoding="utf-8",xml_declaration=True)
+        inputs.append(("shared_prefs","netbird.xml"))
+    for folder,filename in inputs:
         target=f"{data}/{folder}"
         adb("shell","mkdir","-p",target)
         adb("push",root/filename,target+"/"+filename)
@@ -159,6 +167,16 @@ def cold_start():
     else:
         raise RuntimeError(f"Cold start foreground={foreground}, states={sorted(observed)}")
     find("已连接",attempts=40)
+    find("出口",True)
+    try:
+        find("出口已启用",attempts=22)
+    finally:
+        prefs=ET.fromstring(adb("exec-out","cat",data+"/shared_prefs/netbird.xml"))
+        saved=prefs.findtext("./string[@name='pixiu_selected_node']","")
+        print("Cold start saved selection matches:",saved==exit_name,flush=True)
+    if saved!=exit_name:
+        raise RuntimeError("Cold start lost the saved selection")
+    print("Cold start retained the selected exit",flush=True)
     expect_exit("Cold start with saved exit")
 
 def switch_back_from_netbird():
@@ -375,7 +393,7 @@ try:
     switch_back_from_netbird()
 finally:
     subprocess.run(["adb","shell","pm","clear",app],capture_output=True)
-    temporary=["netbird.cfg","pixiu.native.xml","peer-material"]
+    temporary=["netbird.cfg","netbird.xml","pixiu.native.xml","peer-material"]
     if not reference:
         temporary.extend(["device-material","sjc-profile.yaml","pixiu-memory.json"])
     for filename in temporary:

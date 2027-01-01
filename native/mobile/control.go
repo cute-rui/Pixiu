@@ -35,6 +35,9 @@ func PixiuStartDebug(owner SocketOwner) (string, error) {
 // Android excludes resolver sockets from its VPN. iOS uses its system resolvers.
 type DiscoveryProtector interface{ Protect(fd int) bool }
 
+// PixiuUseSavedProfile must precede the Android SDK's automatic startup sync.
+func PixiuUseSavedProfile() { bridge.UseSavedProfile() }
+
 // PixiuDiscover is read-only, including when no tunnel or engine is running.
 func PixiuDiscover(managementURL, servers string, protector DiscoveryProtector) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

@@ -234,11 +234,13 @@ public final class PixiuActivity extends Activity {
             case "store":
                 var saved = new JSONObject(arg);
                 if(!store.edit().putString("profile",saved.getString("profile")).commit()) throw new java.io.IOException();
+                Android.pixiuUseSavedProfile();
                 if (!saved.getBoolean("keep")) prefs.setPixiuNode("");
                 return result.put("message","已保存").put("selected","");
             case "apply":
                 service.apply(arg);
                 if(!store.edit().putString("profile",arg).commit()) throw new java.io.IOException();
+                Android.pixiuUseSavedProfile();
                 return result.put("message","已应用配置").put("selected",prefs.getPixiuNode());
             case "select":
                 return result.put("profile",service.select(arg)).put("selected",arg).put("message","已切换出口");

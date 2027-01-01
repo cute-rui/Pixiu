@@ -21,6 +21,11 @@ public final class PixiuVpn extends VPNService {
     private final Session session = new Session();
 
     @Override public void onCreate() {
+        // The base service starts SRV sync in onCreate. It must not clear
+        // a saved node just because another subscription lacks that name.
+        if (getSharedPreferences("pixiu.native", MODE_PRIVATE).contains("profile")) {
+            Android.pixiuUseSavedProfile();
+        }
         super.onCreate();
         session.addServiceStateListener(session);
         session.setConnectionStateListener(session);
@@ -83,12 +88,13 @@ public final class PixiuVpn extends VPNService {
         }
 
         private synchronized void restore(long ticket, int attempt) {
-            if (ticket != generation.get() || !active.isEmpty() || !state.equals("已连接") || !isRunning()) return;
+            if (ticket != generation.get() || !active.isEmpty() || !state.equals("已连接")) return;
             var prefs = new Preferences(PixiuVpn.this);
             String name = prefs.getPixiuNode();
             if (name.isEmpty() || MDMBridge.restrictions(PixiuVpn.this).features.disableNetworks) return;
             notice = "正在恢复出口";
             try {
+                if (!isRunning()) throw new IllegalStateException("Engine is starting");
                 activate(name);
                 if (ticket == generation.get()) {
                     active = name;

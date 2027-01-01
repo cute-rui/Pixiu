@@ -1,6 +1,9 @@
 package bridge
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +12,29 @@ import (
 	mlog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 )
+
+func TestSavedProfileWinsOverInFlightSRVRefresh(t *testing.T) {
+	t.Cleanup(func() { hostOwnsProfile.Store(false) })
+	e := &Engine{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		UseSavedProfile()
+		w.Write([]byte("proxies: []"))
+	}))
+	defer server.Close()
+	if _, err := e.UpdateSubscription(context.Background(), server.URL); err != errSavedProfile {
+		t.Fatalf("late SRV result must not be applied: %v", err)
+	}
+	if _, err := e.UpdateSubscription(context.Background(), "invalid URL"); err != errSavedProfile {
+		t.Fatalf("SRV refresh must not start with a saved profile: %v", err)
+	}
+	if err := PrepareHome(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Stop)
+	if _, err := e.ApplySubscription([]byte("proxies: [{name: local, type: http, server: 127.0.0.1, port: 8080}]"), ""); err != nil || !e.hasNode("local") {
+		t.Fatalf("explicit import failed: %v", err)
+	}
+}
 
 func TestSelectUsesProfileGroupWithoutRestarting(t *testing.T) {
 	if err := PrepareHome(t.TempDir()); err != nil {

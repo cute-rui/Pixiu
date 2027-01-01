@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/config"
@@ -132,9 +133,21 @@ func (e *Engine) WritePacket(packet []byte) error {
 	return err
 }
 
+// The Android SDK can start a legacy SRV sync as soon as the VPN service
+// is created. Once the host owns a saved profile, only its explicit imports
+// should replace it. Manual discovery and ApplySubscription stay available.
+var hostOwnsProfile atomic.Bool
+
+func UseSavedProfile() { hostOwnsProfile.Store(true) }
+
+var errSavedProfile = errors.New("Pixiu is using a locally saved profile")
+
 // UpdateSubscription fetches one subscription and hot-reloads Mihomo.
 // The previously selected node is kept when it is still present.
 func (e *Engine) UpdateSubscription(ctx context.Context, rawURL string) (string, error) {
+	if hostOwnsProfile.Load() {
+		return "", errSavedProfile
+	}
 	e.mu.Lock()
 	protect := e.protect
 	prev := e.selected
@@ -144,6 +157,9 @@ func (e *Engine) UpdateSubscription(ctx context.Context, rawURL string) (string,
 	body, err := fetchSubscription(ctx, rawURL, protect, nil, dnsServers)
 	if err != nil {
 		return "", err
+	}
+	if hostOwnsProfile.Load() {
+		return "", errSavedProfile
 	}
 	return e.ApplySubscription(body, prev)
 }
