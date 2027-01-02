@@ -7,6 +7,7 @@ fn status_label(raw: &Value) -> &str {
             "正在连接"
         }
         "Disconnecting" | "Disconnecting..." | "断开中" => "正在断开",
+        "已断开" => "已断开",
         "NeedsLogin" | "LoginFailed" | "需要登录" => "需要登录",
         "Offline" | "No network" | "网络不可用" => "网络不可用",
         "等待登录" => "等待登录",
@@ -45,8 +46,12 @@ fn hero(s: State) -> AnyElement {
                         .gap_1()
                         .child(
                             text(move || {
-                                s.status
-                                    .with(|v| status_label(&v["daemonStatus"]).to_owned())
+                                if s.stopping.get() {
+                                    "正在断开".to_owned()
+                                } else {
+                                    s.status
+                                        .with(|v| status_label(&v["daemonStatus"]).to_owned())
+                                }
                             })
                             .text_size(px(30.))
                             .style_when(wide, |v| v.text_size(px(34.)))
@@ -73,11 +78,16 @@ fn hero(s: State) -> AnyElement {
                 .child(dynamic(move || {
                     let daemon = s.status.with(|st| st["daemonStatus"].clone());
                     let pending = s.pending.get();
-                    let busy = matches!(pending, Some("up" | "down"));
+                    let stopping = s.stopping.get();
+                    let busy = stopping || matches!(pending, Some("up" | "down"));
                     let status = status_label(&daemon);
                     let connecting = matches!(status, "正在连接" | "正在断开");
-                    let disconnect = s.connected() || matches!(status, "正在连接" | "等待登录");
-                    let label = if pending == Some("up") {
+                    let disconnect = s.connected()
+                        || matches!(status, "正在连接" | "等待登录")
+                        || (PHONE && status == "网络不可用");
+                    let label = if stopping {
+                        "正在断开"
+                    } else if pending == Some("up") {
                         "正在连接"
                     } else if pending == Some("down") || status == "正在断开" {
                         "正在断开"
@@ -89,7 +99,7 @@ fn hero(s: State) -> AnyElement {
                         "连接网络"
                     };
                     button()
-                        .busy(busy || connecting)
+                        .busy(busy || status == "正在断开")
                         .disabled(busy || status == "正在断开")
                         .accessibility_label(label)
                         .flex_row()

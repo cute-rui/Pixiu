@@ -2,12 +2,15 @@ package io.netbird.client;
 
 import android.content.Intent;
 import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
 import io.netbird.client.tool.MDMBridge;
 import io.netbird.client.tool.Preferences;
 import io.netbird.client.tool.ServiceStateListener;
 import io.netbird.client.tool.VPNService;
 import io.netbird.gomobile.android.Android;
 import io.netbird.gomobile.android.ConnectionListener;
+import io.netbird.gomobile.android.URLOpener;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.concurrent.Executors;
@@ -18,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /** The tunnel, including always-on and tile starts, outlives the activity. */
 public final class PixiuVpn extends VPNService {
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final Session session = new Session();
 
     @Override public void onCreate() {
@@ -50,35 +54,169 @@ public final class PixiuVpn extends VPNService {
         volatile String ip = "", fqdn = "", state = "未连接";
         volatile String active = "", notice = "";
         private final AtomicLong generation = new AtomicLong();
+        // Phase changes are serialized on the main queue. Never take the
+        // profile lock here: restoring an exit can involve network I/O.
+        private PixiuActivity screen;
+        private boolean started, stopping;
+        private Login pendingLogin;
+
+        void attach(PixiuActivity host) {
+            screen = host;
+            if (!started && !stopping && isLoginRequired()) state = "需要登录";
+            publish();
+        }
+
+        void detach(PixiuActivity host) {
+            if (screen == host) screen = null;
+        }
+
+        private void publish() {
+            if (screen != null) screen.connectionChanged(false);
+        }
+
+        private void phase(String value) {
+            state = value;
+            DebugNetwork.vpn("网络不可用".equals(value), value);
+            publish();
+        }
+
+        URLOpener login(boolean renewal) {
+            pendingLogin = new Login(renewal);
+            return pendingLogin;
+        }
+
+        private final class Login implements URLOpener {
+            final boolean renewal;
+            boolean opened;
+            Login(boolean renewal) { this.renewal = renewal; }
+
+            public void open(String address, String code) {
+                main.post(() -> {
+                    if (pendingLogin != this || stopping) return;
+                    if (screen == null || !screen.launchLogin(address, code)) {
+                        cancelLogin();
+                        return;
+                    }
+                    opened = true;
+                    if (!renewal) phase("等待登录");
+                });
+            }
+
+            public void onLoginSuccess() {
+                main.post(() -> {
+                    if (pendingLogin != this || stopping) return;
+                    pendingLogin = null;
+                    // The SDK also reports success for a cached credential.
+                    // That callback can arrive after onConnected.
+                    if (!opened) return;
+                    if (!renewal && state.equals("等待登录")) phase("连接中");
+                    if (screen != null) screen.finishLogin(true);
+                });
+            }
+        }
+
+        void browserClosed() {
+            Login login = pendingLogin;
+            if (login == null || !login.opened) return;
+            // Closing the success page can race the management server's reply.
+            main.postDelayed(() -> {
+                if (login == pendingLogin && screen != null && screen.hasWindowFocus()
+                        && (login.renewal || state.equals("等待登录"))) cancelLogin();
+            }, 15000);
+        }
+
+        private void cancelLogin() {
+            Login login = pendingLogin;
+            pendingLogin = null;
+            if (login != null && login.renewal) cancelExtendAuthSession();
+            else stopEngine();
+        }
+
+        void loginFailed(URLOpener attempt) {
+            main.post(() -> {
+                if (pendingLogin != attempt) return;
+                if (pendingLogin.opened && screen != null) screen.finishLogin(false);
+                pendingLogin = null;
+            });
+        }
+
+        @Override public void stopEngine() {
+            if (stopping) return;
+            stopping = true;
+            Login login = pendingLogin;
+            pendingLogin = null;
+            offline("断开中");
+            // The SDK's stop is synchronized with startup. It must not wait
+            // on the UI thread or queue behind peer and route reads.
+            new Thread(() -> {
+                if (login != null && login.renewal) cancelExtendAuthSession();
+                super.stopEngine();
+                if (!isRunning()) main.post(() -> {
+                    if (stopping) stopped();
+                });
+            }, "pixiu-disconnect").start();
+        }
 
         boolean protectDns(long fd) { return PixiuVpn.this.protect((int)fd); }
-        public void onAddressChanged(String name, String address) { fqdn=name; ip=address; }
+        public void onAddressChanged(String name, String address) {
+            main.post(() -> {
+                if (!started || stopping) return;
+                fqdn=name; ip=address; publish();
+            });
+        }
         public void onPeersListChanged(long count) {}
-        public void onStarted() { offline("连接中"); }
-        public void onStopped() { onDisconnected(); }
-        public void onError(String message) { DebugNetwork.vpn(true, message); }
+        public void onStarted() {
+            main.post(() -> {
+                started = true;
+                if (!stopping) offline("连接中");
+            });
+        }
+        public void onStopped() { main.post(this::stopped); }
+        private void stopped() {
+            started = stopping = false;
+            pendingLogin = null;
+            ip = fqdn = "";
+            offline(isLoginRequired() ? "需要登录" : "未连接");
+        }
+        public void onError(String message) {
+            DebugNetwork.vpn(true, message);
+            main.post(() -> {
+                if (pendingLogin != null && pendingLogin.opened && screen != null) screen.finishLogin(false);
+                pendingLogin = null;
+            });
+        }
 
         // Losing management or signal can temporarily change the notification
         // without tearing down WireGuard. Keep the live exit in that case.
         public void onStateChanged(long code) {
-            if (code == Android.ClientStateNoNetwork) { state = "网络不可用"; DebugNetwork.vpn(true,state); }
+            if (code == Android.ClientStateNoNetwork) main.post(() -> {
+                if (started && !stopping) phase("网络不可用");
+            });
         }
-        public void onConnecting() { state = "连接中"; DebugNetwork.vpn(false,state); }
-        public void onDisconnecting() { offline("断开中"); }
-        public void onDisconnected() { offline("未连接"); ip=""; fqdn=""; }
+        public void onConnecting() { main.post(() -> {
+            if (started && !stopping) phase("连接中");
+        }); }
+        public void onDisconnecting() { main.post(() -> {
+            if (started && !stopping) offline("断开中");
+        }); }
+        public void onDisconnected() { main.post(() -> {
+            if (!started || stopping) return;
+            ip = fqdn = "";
+            offline("未连接");
+        }); }
 
         private void offline(String phase) {
             generation.incrementAndGet();
-            state = phase;
-            DebugNetwork.vpn(false,phase);
             active = "";
             notice = "";
+            phase(phase);
         }
 
         // Never call the Go engine synchronously from its own callback.
-        public void onConnected() {
-            state = "已连接";
-            DebugNetwork.vpn(false,state);
+        public void onConnected() { main.post(this::connected); }
+        private void connected() {
+            if (!started || stopping || worker.isShutdown()) return;
+            phase("已连接");
             if (!active.isEmpty()) return;
             long ticket = generation.get();
             worker.execute(() -> {
@@ -93,12 +231,14 @@ public final class PixiuVpn extends VPNService {
             String name = prefs.getPixiuNode();
             if (name.isEmpty() || MDMBridge.restrictions(PixiuVpn.this).features.disableNetworks) return;
             notice = "正在恢复出口";
+            main.post(this::publish);
             try {
                 if (!isRunning()) throw new IllegalStateException("Engine is starting");
                 activate(name);
                 if (ticket == generation.get()) {
                     active = name;
                     notice = "";
+                    main.post(this::publish);
                 }
             } catch (Exception failure) {
                 // On a cold connection the route manager or TUN may not be ready yet.
@@ -107,6 +247,7 @@ public final class PixiuVpn extends VPNService {
                     worker.schedule(() -> restore(ticket, attempt + 1), 1 << attempt, TimeUnit.SECONDS);
                 } else {
                     notice = "恢复失败，请重新选择出口";
+                    main.post(this::publish);
                 }
             }
         }

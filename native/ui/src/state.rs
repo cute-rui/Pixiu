@@ -115,6 +115,8 @@ pub struct State {
     pub message: Signal<String>,
     pub error: Signal<bool>,
     pub status: Signal<Value>,
+    connection_rev: Signal<u64>,
+    pub stopping: Signal<bool>,
     pub selected: Signal<String>,
     pub delays: Signal<std::collections::HashMap<String, String>>,
     pub routes: Signal<Value>,
@@ -142,6 +144,8 @@ impl State {
             message: signal(String::new()),
             error: signal(false),
             status: signal(Value::Null),
+            connection_rev: signal(0),
+            stopping: signal(false),
             selected: signal(String::new()),
             delays: signal(Default::default()),
             routes: signal(json!([])),
@@ -290,6 +294,24 @@ impl State {
         self.request(op, arg, true)
     }
     fn request(self, op: &'static str, arg: &str, leave: bool) {
+        // Stopping the tunnel must not queue behind a profile download, an
+        // active login or a node probe. Keep those replies independently owned.
+        if PHONE && op == "down" {
+            if self.stopping.get_untracked() {
+                return;
+            }
+            self.stopping.set(true);
+            self.owner.run(|| {
+                spawn(async move {
+                    let result = port::execute("down", "").await;
+                    self.stopping.set(false);
+                    if let Err(e) = result {
+                        self.fail(e);
+                    }
+                })
+            });
+            return;
+        }
         // A slow status read can be superseded by a user action. Never run
         // two mutations at once or let an older read clear a newer spinner.
         if let Some(op) = self.pending.get_untracked() {
@@ -322,6 +344,7 @@ impl State {
         self.message.set(String::new());
         self.serial.update(|x| *x += 1);
         let ticket = self.serial.get_untracked();
+        let revision = self.connection_rev.get_untracked();
         self.owner.run(|| {
             spawn(async move {
                 let start = std::time::Instant::now();
@@ -412,6 +435,9 @@ impl State {
                 match result {
                     Err(e) if !moved => self.fail(e),
                     Ok(mut v) => {
+                        if revision != self.connection_rev.get_untracked() {
+                            strip_stale_status(&mut v);
+                        }
                         let message = v.get_mut("message").map(Value::take);
                         self.sync(&mut v, !moved);
                         if moved {
@@ -466,7 +492,42 @@ impl State {
             })
         });
     }
+    fn connection_event(self, event: &Value) {
+        if !event["status"]["daemonStatus"].is_string() {
+            return;
+        }
+        self.connection_rev.update(|n| *n += 1);
+        let mut update = event.clone();
+        if port::connected(&update["status"]) {
+            // A phase/address notification is intentionally small. Keep the
+            // peer list already on screen until the next details refresh.
+            self.status.with_untracked(|old| {
+                if let Some(peers) = old.get("peers") {
+                    update["status"]["peers"] = peers.clone();
+                }
+            });
+        } else {
+            update["routes"] = json!([]);
+            update["traffic"] = Value::Null;
+            update["selected"] = "".into();
+        }
+        self.sync(&mut update, true);
+        if event["loginSucceeded"] == true {
+            self.error.set(false);
+            self.message.set("登录成功".into());
+            spawn(async move {
+                timer(Duration::from_secs(3)).await;
+                if self.message.with_untracked(|m| m == "登录成功") {
+                    self.message.set(String::new());
+                }
+            });
+        }
+    }
     fn sync(self, v: &mut Value, current: bool) {
+        if PHONE && let Some(status) = v.get_mut("status") {
+            self.status
+                .with_untracked(|old| mark_disconnected(old, status));
+        }
         for (key, signal) in [
             ("status", self.status),
             ("routes", self.routes),
@@ -615,6 +676,9 @@ impl State {
         }
     }
     pub fn start(self) {
+        if PHONE {
+            on_host_event("pixiu", move |event| self.connection_event(event));
+        }
         self.call("load", "");
         while_visible(move || {
             let page = self.page.get();
@@ -635,15 +699,63 @@ impl State {
                         continue;
                     }
                     let ticket = self.serial.get_untracked();
+                    let revision = self.connection_rev.get_untracked();
                     if let Ok(mut v) = port::execute(op, scope).await {
                         if self.page.get_untracked() == page
                             && self.serial.get_untracked() == ticket
                         {
+                            if revision != self.connection_rev.get_untracked() {
+                                strip_stale_status(&mut v);
+                            }
                             self.sync(&mut v, true);
                         }
                     }
                 }
             });
         });
+    }
+}
+
+// A snapshot can be waiting for routes or traffic long after the OS
+// reported a new state. Still consume unrelated data such as the profile.
+fn strip_stale_status(reply: &mut Value) {
+    if let Some(fields) = reply.as_object_mut() {
+        for key in ["status", "selected", "routes", "traffic"] {
+            fields.remove(key);
+        }
+    }
+}
+
+fn mark_disconnected(previous: &Value, next: &mut Value) {
+    if matches!(
+        next["daemonStatus"].as_str(),
+        Some("未连接" | "Disconnected")
+    ) && matches!(
+        previous["daemonStatus"].as_str(),
+        Some("已断开" | "断开中" | "Disconnecting..." | "Disconnecting" | "Connected" | "已连接")
+    ) {
+        next["daemonStatus"] = "已断开".into();
+    }
+}
+
+#[test]
+fn a_delayed_load_cannot_reactivate_an_exit_after_disconnect() {
+    let mut reply = json!({"status":{"daemonStatus":"已连接"}, "profile":"local",
+                           "selected":"west", "routes":[{"selected":true}], "traffic":{"count":1}});
+    strip_stale_status(&mut reply);
+    assert_eq!(reply, json!({"profile":"local"}));
+}
+
+#[test]
+fn retain_disconnect_confirmation_across_android_and_ios_polls() {
+    for (stopping, idle) in [("断开中", "未连接"), ("Disconnecting...", "Disconnected")] {
+        let mut status = json!({"daemonStatus":idle});
+        mark_disconnected(&Value::Null, &mut status);
+        assert_eq!(status["daemonStatus"], idle);
+        for old in [stopping, "已断开"] {
+            status["daemonStatus"] = idle.into();
+            mark_disconnected(&json!({"daemonStatus":old}), &mut status);
+            assert_eq!(status["daemonStatus"], "已断开");
+        }
     }
 }

@@ -1,6 +1,7 @@
 package io.netbird.client;
 
 import android.app.Instrumentation;
+import android.content.Intent;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -49,10 +50,17 @@ public final class ConnectionTest {
         }
         assertNotNull(vpn);
         vpn.onStarted();
+        runner.waitForIdleSync();
+    }
+
+    private URLOpener beginLogin() {
+        var result = new URLOpener[1];
+        runner.runOnMainSync(() -> result[0] = vpn.login(false));
+        return result[0];
     }
 
     @Test public void lateLoginCannotUndoConnectedOrStopped() throws Exception {
-        URLOpener login = (URLOpener)field("login");
+        URLOpener login = beginLogin();
         vpn.onConnected();
         login.onLoginSuccess();
         runner.waitForIdleSync();
@@ -71,5 +79,47 @@ public final class ConnectionTest {
         vpn.onStopped();
         waitFor("连接网络", 2000);
         waitFor("已断开", 2000);
+    }
+
+    @Test public void interactiveSuccessReturnsFromBrowser() throws Exception {
+        // A system screen stands in for the browser. No real URL or account is used.
+        var monitor = new Instrumentation.ActivityMonitor() {
+            @Override public Instrumentation.ActivityResult onStartActivity(Intent i) {
+                if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null && "login.invalid".equals(i.getData().getHost())) {
+                    i.setAction(android.provider.Settings.ACTION_SETTINGS);
+                    i.setData(null);
+                    i.setPackage("com.android.settings");
+                }
+                return null;
+            }
+        };
+        runner.addMonitor(monitor);
+        try {
+            URLOpener login = beginLogin();
+            login.open("https://login.invalid/", "");
+            var device = androidx.test.uiautomator.UiDevice.getInstance(runner);
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(
+                androidx.test.uiautomator.By.pkg("com.android.settings")), 6000));
+            login.onLoginSuccess();
+            waitFor("登录成功", 3000);
+            waitFor("正在连接", 2000);
+        } finally {
+            runner.removeMonitor(monitor);
+        }
+    }
+
+    @Test public void repeatedStopAndLateSuccessCannotResurrectACancelledSession() {
+        var login = beginLogin();
+        vpn.onConnected();
+        waitFor("已连接", 2000);
+        runner.runOnMainSync(() -> {
+            vpn.stopEngine();
+            vpn.stopEngine();
+        });
+        login.onLoginSuccess();
+        vpn.onConnecting();
+        vpn.onConnected();
+        waitFor("已断开", 2000);
+        assertEquals("未连接", vpn.state);
     }
 }
