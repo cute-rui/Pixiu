@@ -143,4 +143,14 @@ public final class ConnectionTest {
         waitFor("已断开", 2000);
         assertEquals("未连接", vpn.state);
     }
+
+    @Test public void canCancelFromTheDashboardDuringStartup() {
+        waitFor("正在连接", 2000);
+        var device = androidx.test.uiautomator.UiDevice.getInstance(runner);
+        var cancel = device.findObject(androidx.test.uiautomator.By.desc("断开连接"));
+        assertNotNull(cancel);
+        cancel.click();
+        waitFor("已断开", 2000);
+        waitFor("连接网络", 2000);
+    }
 }

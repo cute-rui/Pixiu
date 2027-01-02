@@ -58,6 +58,7 @@ public final class PixiuVpn extends VPNService {
         // profile lock here: restoring an exit can involve network I/O.
         private PixiuActivity screen;
         private boolean started, stopping;
+        private volatile long stopTicket;
         private Login pendingLogin;
 
         void attach(PixiuActivity host) {
@@ -142,17 +143,29 @@ public final class PixiuVpn extends VPNService {
 
         @Override public void stopEngine() {
             if (stopping) return;
+            boolean starting = "连接中".equals(state);
             stopping = true;
             Login login = pendingLogin;
             pendingLogin = null;
             offline("断开中");
+            long ticket = ++stopTicket;
+            cancelRun(ticket, login != null && login.renewal);
+            // The SDK announces startup before it has installed the run's
+            // cancellation function. Retry only for that same starting run.
+            if (starting) main.postDelayed(() -> {
+                if (stopping && ticket == stopTicket) cancelRun(ticket, false);
+            }, 500);
+        }
+
+        private void cancelRun(long ticket, boolean renewal) {
             // The SDK's stop is synchronized with startup. It must not wait
             // on the UI thread or queue behind peer and route reads.
             new Thread(() -> {
-                if (login != null && login.renewal) cancelExtendAuthSession();
+                if (ticket != stopTicket) return;
+                if (renewal) cancelExtendAuthSession();
                 super.stopEngine();
                 if (!isRunning()) main.post(() -> {
-                    if (stopping) stopped();
+                    if (stopping && ticket == stopTicket) stopped();
                 });
             }, "pixiu-disconnect").start();
         }
@@ -173,6 +186,7 @@ public final class PixiuVpn extends VPNService {
         }
         public void onStopped() { main.post(this::stopped); }
         private void stopped() {
+            stopTicket++;
             started = stopping = false;
             pendingLogin = null;
             ip = fqdn = "";
@@ -205,11 +219,11 @@ public final class PixiuVpn extends VPNService {
             offline("未连接");
         }); }
 
-        private void offline(String phase) {
+        private void offline(String next) {
             generation.incrementAndGet();
             active = "";
             notice = "";
-            phase(phase);
+            phase(next);
         }
 
         // Never call the Go engine synchronously from its own callback.
@@ -234,7 +248,7 @@ public final class PixiuVpn extends VPNService {
             main.post(this::publish);
             try {
                 if (!isRunning()) throw new IllegalStateException("Engine is starting");
-                activate(name);
+                activate(name, ticket);
                 if (ticket == generation.get()) {
                     active = name;
                     notice = "";
@@ -279,16 +293,19 @@ public final class PixiuVpn extends VPNService {
             }
         }
 
-        private String activate(String name) throws Exception {
+        private String activate(String name, long ticket) throws Exception {
             String yaml = getSharedPreferences("pixiu.native",MODE_PRIVATE).getString("profile","");
             if (name.isEmpty() || yaml.isEmpty()) throw new IllegalArgumentException();
             var list = routes();
             try {
                 // Apply device rules before publishing the VPN default route.
                 loadProfile(yaml, name);
+                // A disconnect can arrive while the first-run databases load.
+                if (generation.get() != ticket) throw new IllegalStateException("Tunnel changed");
                 dropOtherExits(list, null);
                 // Publish the default route even for the same node on a new tunnel.
                 pixiuSelectNode(name);
+                if (generation.get() != ticket) throw new IllegalStateException("Tunnel changed");
                 return yaml;
             } catch (Exception failure) {
                 pixiuClearNode();
@@ -324,7 +341,7 @@ public final class PixiuVpn extends VPNService {
             if (!state.equals("已连接")) throw new IllegalStateException();
             long ticket = generation.incrementAndGet();
             notice = "";
-            String profile = activate(name);
+            String profile = activate(name, ticket);
             new Preferences(PixiuVpn.this).setPixiuNode(name);
             if (ticket == generation.get()) active = name;
             return profile;
