@@ -27,19 +27,40 @@ public final class ConnectionTest {
         return f.get(screen.getActivity());
     }
 
-    private AccessibilityNodeInfo waitFor(String label, long timeout) {
+    // NSH draws text itself. Android's findAccessibilityNodeInfosByText
+    // searches TextViews and misses labels exposed only in the node tree.
+    private static boolean contains(AccessibilityNodeInfo node, String label, java.util.Set<String> seen) {
+        if (node == null) return false;
+        for (String value : new String[]{String.valueOf(node.getText()), String.valueOf(node.getContentDescription())}) {
+            if (label.equals(value)) return true;
+            switch (value) {
+                case "连接网络": case "断开连接": case "已连接": case "未连接": case "正在连接":
+                case "正在断开": case "已断开": case "等待登录": case "登录成功": seen.add(value);
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            var child = node.getChild(i);
+            if (child == null) continue;
+            try { if (contains(child, label, seen)) return true; }
+            finally { child.recycle(); }
+        }
+        return false;
+    }
+
+    private void waitFor(String label, long timeout) {
+        var seen = new java.util.HashSet<String>();
         long end = SystemClock.uptimeMillis() + timeout;
         do {
             var root = runner.getUiAutomation().getRootInActiveWindow();
             if (root != null) {
-                for (var node : root.findAccessibilityNodeInfosByText(label)) {
-                    if (label.contentEquals(String.valueOf(node.getText())) ||
-                        label.contentEquals(String.valueOf(node.getContentDescription()))) return node;
-                }
+                try { if (contains(root, label, seen)) return; }
+                finally { root.recycle(); }
             }
             SystemClock.sleep(40);
         } while (SystemClock.uptimeMillis() < end);
-        throw new AssertionError("Dashboard did not show " + label + " within " + timeout + "ms");
+        throw new AssertionError("Dashboard did not show " + label + " within " + timeout +
+            "ms, labels=" + seen + ", service=" + (vpn == null ? "unbound" : vpn.state)
+            + ", foreground=" + screen.getActivity().hasWindowFocus());
     }
 
     @Before public void bind() throws Exception {
