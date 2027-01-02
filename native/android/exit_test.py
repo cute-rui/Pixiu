@@ -134,6 +134,28 @@ def expect_exit(phase):
         time.sleep(2)
     raise RuntimeError(phase+" did not return the token")
 
+def resume_after_loss():
+    # Exercise the installed VPN service, not just callback injection. Leave
+    # both the app process and its saved exit alone through a radio outage.
+    pid=adb("shell","pidof",app).strip()
+    find("已连接")
+    try:
+        adb("shell","cmd","connectivity","airplane-mode","enable")
+        find("网络不可用",attempts=12)
+        print("Android observed the loss of the physical network",flush=True)
+        adb("shell","input","keyevent","KEYCODE_HOME")
+        adb("shell","input","keyevent","KEYCODE_SLEEP")
+        time.sleep(35)
+    finally:
+        adb("shell","cmd","connectivity","airplane-mode","disable")
+        adb("shell","input","keyevent","KEYCODE_WAKEUP")
+        adb("shell","wm","dismiss-keyguard")
+    adb("shell","am","start","-W","-n",app+"/io.netbird.client.PixiuActivity")
+    find("已连接",attempts=40)
+    if not pid or pid!=adb("shell","pidof",app).strip():
+        raise RuntimeError("VPN process restarted across radio outage")
+    expect_exit("Wake after network loss without reconnecting manually")
+
 def cold_start():
     old_pid=adb("shell","pidof",app).strip()
     adb("shell","input","keyevent","KEYCODE_WAKEUP")
@@ -144,7 +166,7 @@ def cold_start():
         raise RuntimeError("Pixiu process did not restart")
     # A restored VPN may already be connecting. Never toggle it off. Emit
     # only known states on failure, never the screen, peer data or logcat.
-    known={"已连接","连接网络","正在连接","未连接","断开连接","正在断开",
+    known={"已连接","连接网络","正在连接","正在重连","未连接","断开连接","正在断开",
            "网络不可用","等待登录","需要登录","总览","出口","设置"}
     observed=set()
     foreground=False
@@ -386,6 +408,7 @@ try:
     find("连接网络",True,attempts=30)
     find("已连接",attempts=40)
     expect_exit("Reconnect without selecting another node")
+    resume_after_loss()
     cold_start()
     find("分流",True)
     find("临时规则组",True)

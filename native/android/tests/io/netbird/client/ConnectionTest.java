@@ -105,6 +105,10 @@ public final class ConnectionTest {
     }
 
     @Test public void networkLossAfterConnectKeepsExitAndAllowsCancellation() {
+        vpn.onStateChanged(Android.ClientStateNoNetwork);
+        waitFor("网络不可用", 2000);
+        vpn.onConnecting();
+        waitFor("正在连接", 2000);
         vpn.onConnected();
         waitFor("已连接", 2000);
         vpn.active = "saved-exit";
@@ -128,6 +132,47 @@ public final class ConnectionTest {
         runner.waitForIdleSync();
         assertEquals("未连接", vpn.state);
         assertEquals("", vpn.active);
+    }
+
+    @Test public void serviceCanRequestTheSdkNetworkSweep() {
+        // Fail CI if a new SDK moves the service's network hook.
+        assertNotNull(vpn.networkChange);
+    }
+
+    @Test public void recoveryIsBoundedAndCountsTimeAsleep() {
+        runner.runOnMainSync(() -> {
+            int[] requests = {0};
+            var retry = new Reconnect(() -> requests[0]++);
+            assertFalse(retry.connecting(0));
+            retry.check(60000);
+            assertEquals(0, requests[0]);
+            retry.connected();
+            assertTrue(retry.connecting(70000));
+            retry.check(71000);
+            assertEquals(0, requests[0]);
+            // A repeat callback cannot postpone recovery. Waking the screen
+            // after doze must not require another 30s of awake time.
+            assertTrue(retry.connecting(99000));
+            retry.check(100000);
+            assertEquals(1, requests[0]);
+            retry.connecting(101000);
+            retry.check(300000);
+            assertEquals(1, requests[0]);
+            retry.connected();
+            retry.connecting(310000);
+            retry.noNetwork();
+            retry.check(370000);
+            assertEquals(1, requests[0]);
+            assertTrue(retry.connecting(380000));
+            retry.connected();
+            retry.check(420000);
+            assertEquals(1, requests[0]);
+            retry.connecting(430000);
+            retry.reset();
+            retry.check(530000);
+            assertEquals(1, requests[0]);
+            assertFalse(retry.connecting(540000));
+        });
     }
 
     @Test public void interactiveSuccessReturnsFromBrowser() throws Exception {

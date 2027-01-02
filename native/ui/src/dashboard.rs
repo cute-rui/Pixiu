@@ -3,9 +3,8 @@ use super::*;
 fn status_label(raw: &Value) -> &str {
     match raw.as_str().unwrap_or_default() {
         "Connected" | "connected" | "已连接" => "已连接",
-        "Connecting" | "Connecting..." | "Reconnecting..." | "connecting" | "连接中" => {
-            "正在连接"
-        }
+        "Connecting" | "Connecting..." | "connecting" | "连接中" => "正在连接",
+        "Reconnecting" | "Reconnecting..." | "重连中" => "正在重连",
         "Disconnecting" | "Disconnecting..." | "断开中" => "正在断开",
         "已断开" => "已断开",
         "NeedsLogin" | "LoginFailed" | "需要登录" => "需要登录",
@@ -63,10 +62,15 @@ fn hero(s: State) -> AnyElement {
                                 s.status.with(|v| {
                                     if s.connected() {
                                         shown(&v["netbirdIp"])
-                                    } else if v["daemonStatus"] == "不可用" {
-                                        "请先启动 NetBird 服务".into()
                                     } else {
-                                        "连接后可访问内网设备".into()
+                                        match status_label(&v["daemonStatus"]) {
+                                            "正在重连" => "正在恢复 NetBird 连接",
+                                            "网络不可用" if PHONE => "网络恢复后将自动重试",
+                                            "需要登录" => "请重新登录 NetBird",
+                                            _ if v["daemonStatus"] == "不可用" => "请先启动 NetBird 服务",
+                                            _ => "连接后可访问内网设备",
+                                        }
+                                        .into()
                                     }
                                 })
                             })
@@ -81,9 +85,9 @@ fn hero(s: State) -> AnyElement {
                     let stopping = s.stopping.get();
                     let busy = stopping || matches!(pending, Some("up" | "down"));
                     let status = status_label(&daemon);
-                    let connecting = matches!(status, "正在连接" | "正在断开");
+                    let connecting = matches!(status, "正在连接" | "正在重连" | "正在断开");
                     let disconnect = s.connected()
-                        || matches!(status, "正在连接" | "等待登录")
+                        || matches!(status, "正在连接" | "正在重连" | "等待登录")
                         || (PHONE && status == "网络不可用");
                     let label = if stopping {
                         "正在断开"
