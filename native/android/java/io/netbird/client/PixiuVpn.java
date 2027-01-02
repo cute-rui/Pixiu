@@ -4,9 +4,12 @@ import android.content.Intent;
 import android.os.IBinder;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import io.netbird.client.tool.MDMBridge;
+import io.netbird.client.tool.PixiuNetwork;
 import io.netbird.client.tool.Preferences;
 import io.netbird.client.tool.ServiceStateListener;
+import io.netbird.client.tool.SessionEventListener;
 import io.netbird.client.tool.VPNService;
 import io.netbird.gomobile.android.Android;
 import io.netbird.gomobile.android.ConnectionListener;
@@ -31,8 +34,10 @@ public final class PixiuVpn extends VPNService {
             Android.pixiuUseSavedProfile();
         }
         super.onCreate();
+        session.networkChange = PixiuNetwork.networkChange(this);
         session.addServiceStateListener(session);
         session.setConnectionStateListener(session);
+        session.addSessionEventListener(session);
     }
 
     @Override public IBinder onBind(Intent intent) { return session; }
@@ -43,6 +48,8 @@ public final class PixiuVpn extends VPNService {
     }
 
     @Override public void onDestroy() {
+        session.reconnect.reset();
+        session.removeSessionEventListener(session);
         session.removeConnectionStateListener();
         session.removeServiceStateListener(session);
         session.generation.incrementAndGet();
@@ -50,7 +57,7 @@ public final class PixiuVpn extends VPNService {
         super.onDestroy();
     }
 
-    final class Session extends MyLocalBinder implements ConnectionListener, ServiceStateListener {
+    final class Session extends MyLocalBinder implements ConnectionListener, ServiceStateListener, SessionEventListener {
         volatile String ip = "", fqdn = "", state = "未连接";
         volatile String active = "", notice = "";
         private final AtomicLong generation = new AtomicLong();
@@ -58,12 +65,16 @@ public final class PixiuVpn extends VPNService {
         // profile lock here: restoring an exit can involve network I/O.
         private PixiuActivity screen;
         private boolean started, stopping;
+        private final Reconnect reconnect = new Reconnect(this::refreshNetwork);
+        private long phaseId;
+        Runnable networkChange;
         private volatile long stopTicket;
         private Login pendingLogin;
 
         void attach(PixiuActivity host) {
             screen = host;
             if (!started && !stopping && isLoginRequired()) state = "需要登录";
+            checkRecovery();
             publish();
         }
 
@@ -76,9 +87,43 @@ public final class PixiuVpn extends VPNService {
         }
 
         private void phase(String value) {
+            if (!state.equals(value)) phaseId++;
             state = value;
             DebugNetwork.vpn("网络不可用".equals(value), value);
             publish();
+        }
+
+        void checkRecovery() {
+            reconnect.check(SystemClock.elapsedRealtime());
+        }
+
+        private void refreshNetwork() {
+            if (!started || stopping || worker.isShutdown() || pendingLogin != null) return;
+            long id = phaseId;
+            worker.execute(() -> {
+                boolean running = isRunning();
+                boolean needsLogin = isLoginRequired();
+                main.post(() -> {
+                    if (id != phaseId || !started || stopping || pendingLogin != null
+                            || worker.isShutdown() || !"重连中".equals(state)) return;
+                    if (!running) {
+                        stopped();
+                    } else if (needsLogin) {
+                        onSessionExpired();
+                    } else if (networkChange != null) {
+                        // Same path as a network handover. The SDK sweeps stale
+                        // service sockets without replacing WireGuard or the TUN.
+                        DebugNetwork.vpn(true, "重连超时，刷新网络连接");
+                        networkChange.run();
+                    }
+                });
+            });
+        }
+
+        @Override public void onSessionDeadlineChanged(long deadline) {}
+        @Override public void onSessionExpired() {
+            if (stopping || pendingLogin != null || !isLoginRequired()) return;
+            offline("需要登录");
         }
 
         URLOpener login(boolean renewal) {
@@ -204,11 +249,14 @@ public final class PixiuVpn extends VPNService {
         // without tearing down WireGuard. Keep the live exit in that case.
         public void onStateChanged(long code) {
             if (code == Android.ClientStateNoNetwork) main.post(() -> {
-                if (started && !stopping) phase("网络不可用");
+                if (!started || stopping || "需要登录".equals(state)) return;
+                reconnect.noNetwork();
+                phase("网络不可用");
             });
         }
         public void onConnecting() { main.post(() -> {
-            if (started && !stopping) phase("连接中");
+            if (!started || stopping || "需要登录".equals(state) || "等待登录".equals(state)) return;
+            phase(reconnect.connecting(SystemClock.elapsedRealtime()) ? "重连中" : "连接中");
         }); }
         public void onDisconnecting() { main.post(() -> {
             if (started && !stopping) offline("断开中");
@@ -220,6 +268,7 @@ public final class PixiuVpn extends VPNService {
         }); }
 
         private void offline(String next) {
+            reconnect.reset();
             generation.incrementAndGet();
             active = "";
             notice = "";
@@ -229,7 +278,8 @@ public final class PixiuVpn extends VPNService {
         // Never call the Go engine synchronously from its own callback.
         public void onConnected() { main.post(this::connected); }
         private void connected() {
-            if (!started || stopping || worker.isShutdown()) return;
+            if (!started || stopping || worker.isShutdown() || "需要登录".equals(state)) return;
+            reconnect.connected();
             phase("已连接");
             if (!active.isEmpty()) return;
             long ticket = generation.get();

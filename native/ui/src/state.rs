@@ -732,7 +732,10 @@ fn mark_disconnected(previous: &Value, next: &mut Value) {
         Some("未连接" | "Disconnected")
     ) && matches!(
         previous["daemonStatus"].as_str(),
-        Some("已断开" | "断开中" | "Disconnecting..." | "Disconnecting" | "Connected" | "已连接")
+        Some(
+            "已断开" | "断开中" | "Disconnecting..." | "Disconnecting" | "Connected" | "已连接"
+                | "重连中" | "Reconnecting..." | "Reconnecting" | "网络不可用"
+        )
     ) {
         next["daemonStatus"] = "已断开".into();
     }

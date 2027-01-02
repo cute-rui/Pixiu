@@ -141,7 +141,10 @@ public final class PixiuActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        if (vpn != null) connectionChanged(false);
+        if (vpn != null) {
+            vpn.checkRecovery();
+            connectionChanged(false);
+        }
         worker.execute(() -> MDMBridge.refresh(this));
     }
     @Override protected void onStop() {
@@ -316,6 +319,7 @@ public final class PixiuActivity extends Activity {
                 return result.put("wifi",arg).put("message","已保存");
             case "load": result.put("profile",store.getString("profile","")).put("wifi",prefs.getWifiBlacklist()).put("url",prefs.getPixiuSubscription());
             case "status":
+                if (service != null && "重连中".equals(service.state)) runOnUiThread(service::checkRecovery);
                 boolean details=arg.equals("devices");
                 var peers=new JSONObject();
                 var rows=new JSONArray();
