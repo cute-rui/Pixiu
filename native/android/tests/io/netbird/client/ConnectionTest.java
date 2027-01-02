@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
+import io.netbird.gomobile.android.Android;
 import io.netbird.gomobile.android.URLOpener;
 import org.junit.Before;
 import org.junit.Rule;
@@ -35,7 +36,8 @@ public final class ConnectionTest {
             if (label.equals(value)) return true;
             switch (value) {
                 case "连接网络": case "断开连接": case "已连接": case "未连接": case "正在连接":
-                case "正在断开": case "已断开": case "等待登录": case "登录成功": seen.add(value);
+                case "正在重连": case "网络不可用": case "正在断开": case "已断开":
+                case "等待登录": case "登录成功": seen.add(value);
             }
         }
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -100,6 +102,32 @@ public final class ConnectionTest {
         vpn.onStopped();
         waitFor("连接网络", 2000);
         waitFor("已断开", 2000);
+    }
+
+    @Test public void networkLossAfterConnectKeepsExitAndAllowsCancellation() {
+        vpn.onConnected();
+        waitFor("已连接", 2000);
+        vpn.active = "saved-exit";
+        vpn.onStateChanged(Android.ClientStateNoNetwork);
+        waitFor("网络不可用", 2000);
+        vpn.onConnecting();
+        waitFor("正在重连", 2000);
+        assertEquals("saved-exit", vpn.active);
+        vpn.onConnected();
+        waitFor("已连接", 2000);
+        assertEquals("saved-exit", vpn.active);
+        vpn.onConnecting();
+        waitFor("正在重连", 2000);
+        var device = androidx.test.uiautomator.UiDevice.getInstance(runner);
+        var cancel = device.findObject(androidx.test.uiautomator.By.desc("断开连接"));
+        assertNotNull(cancel);
+        cancel.click();
+        waitFor("已断开", 2000);
+        vpn.onConnecting();
+        vpn.onConnected();
+        runner.waitForIdleSync();
+        assertEquals("未连接", vpn.state);
+        assertEquals("", vpn.active);
     }
 
     @Test public void interactiveSuccessReturnsFromBrowser() throws Exception {
