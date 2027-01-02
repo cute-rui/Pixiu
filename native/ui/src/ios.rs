@@ -28,6 +28,15 @@ pub unsafe extern "C" fn pixiuView(app: *mut AppView) -> *mut c_void {
         .cast()
 }
 
+// SAFETY: called on the main thread while the coordinator owns the AppView.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pixiuConnection(app: *mut AppView, json: *const c_char) {
+    let raw = unsafe { CStr::from_ptr(json) }.to_bytes();
+    if let Ok(event) = serde_json::from_slice(raw) {
+        let _ = unsafe { &*app }.host().send("pixiu", event);
+    }
+}
+
 // SAFETY: Swift returns the call exactly once, with a temporary NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pixiuAnswer(call: *mut HostCall, json: *const c_char) {

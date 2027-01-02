@@ -62,13 +62,37 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
 
 @MainActor private struct PixiuSurface: UIViewRepresentable {
     static var hosts = [UInt64: Session]()
-    let model: ViewModel
+    @ObservedObject var model: ViewModel
+    @ObservedObject var vpn: NetworkExtensionAdapter
 
     @MainActor final class Session {
         let id = UInt64.random(in: 1...UInt64.max)
         var app: UnsafeMutableRawPointer?
         let vm: ViewModel
         private var selected = ""
+        private var browserOpened = false
+        private var lastConnection: [String:String]?
+        private var phase: String {
+            vm.networkExtensionAdapter.showBrowser ? "等待登录" : vm.extensionStateText
+        }
+
+        // The model observes NEVPNStatusDidChange. Push only changed fields,
+        // independently of the provider's much slower peer and traffic replies.
+        func connectionChanged() {
+            guard let app else { return }
+            let vpn = vm.networkExtensionAdapter
+            if vpn.showBrowser { browserOpened = true }
+            let success = browserOpened && vpn.loginSucceeded && !vpn.showBrowser
+            if success || vpn.loginErrorMessage != nil { browserOpened = false }
+            let connected = phase == "Connected"
+            let status = ["daemonStatus":phase, "netbirdIp":connected ? vm.ip : "",
+                          "fqdn":connected ? vm.fqdn : "", "engine":connected && !selected.isEmpty ? selected : "未指定"]
+            guard status != lastConnection || success else { return }
+            lastConnection = status
+            let event: [String:Any] = ["status":status,"selected":connected ? selected : "","loginSucceeded":success]
+            guard let data = try? JSONSerialization.data(withJSONObject:event) else { return }
+            String(decoding:data,as:UTF8.self).withCString { pixiuConnection(app,$0) }
+        }
         private let location=CLLocationManager()
         private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pixiu-native.yaml")
         private var rulesFile: URL { file.deletingLastPathComponent().appendingPathComponent("local-rules.json") }
@@ -211,8 +235,22 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     "jobs":vm.remoteJobsAllowed, "onDemand":vm.getConnectOnDemandEnabled()],
                        "cellularPolicy":vm.onDemandCellularPolicy.rawValue,"wifiPolicy":vm.onDemandWiFiPolicy.rawValue,
                        "ssids":vm.onDemandWiFiNetworks])
-            case "up": vm.connect(); request("status", "", reply: reply)
-            case "down": vm.close(); request("status", "", reply: reply)
+            case "up":
+                vm.connect()
+                connectionChanged()
+                reply([String:String]())
+            case "down":
+                if browserOpened && !vpn.loginSucceeded {
+                    browserOpened = false
+                    vm.cancelPendingLogin()
+                } else {
+                    vm.close()
+                }
+                // performClose publishes the pending state on the next main turn.
+                DispatchQueue.main.async {
+                    self.connectionChanged()
+                    reply([String:String]())
+                }
             case "wifi":
                 if !arg.isEmpty && location.authorizationStatus == .notDetermined {location.requestWhenInUseAuthorization()}
                 UserDefaults(suiteName: GlobalConstants.userPreferencesSuiteName)?.set(arg,forKey:GlobalConstants.keyWifiBlacklist)
@@ -230,9 +268,10 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
                     peers["count"] = devices.count
                     peers["online"] = devices.lazy.filter { $0.connStatus.lowercased() == "connected" || $0.connStatus == "已连接" }.count
                 }
-                let status: [String:Any] = ["netbirdIp":vm.ip,"fqdn":vm.fqdn,"daemonStatus":vm.extensionStateText,
-                    "engine":selected.isEmpty ? "未指定" : selected,"peers":peers]
-                var result: [String:Any] = ["status":status,"selected":selected]
+                let live = phase == "Connected"
+                let status: [String:Any] = ["netbirdIp":live ? vm.ip : "","fqdn":live ? vm.fqdn : "","daemonStatus":phase,
+                    "engine":live && !selected.isEmpty ? selected : "未指定","peers":live ? peers : [:]]
+                var result: [String:Any] = ["status":status,"selected":live ? selected : ""]
                 if op == "load" {
                     #if targetEnvironment(simulator)
                     // A simulator-only readiness marker. simctl console attachment can
@@ -352,7 +391,9 @@ private func pixiuHandle(_ id: UInt64, _ json: UnsafePointer<CChar>, _ call: Uns
         session.app=app
         return Unmanaged<UIView>.fromOpaque(pixiuView(app)).takeUnretainedValue()
     }
-    func updateUIView(_ view: UIView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.connectionChanged()
+    }
     static func dismantleUIView(_ view: UIView, coordinator: Session) {
         hosts.removeValue(forKey:coordinator.id)
         if let app=coordinator.app {pixiuDrop(app);coordinator.app=nil}
@@ -373,7 +414,7 @@ private struct SessionView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        PixiuSurface(model:model)
+        PixiuSurface(model:model,vpn:vpn)
             .task(id:phase) {
                 guard phase == .active else {model.stopPollingDetails();return}
                 if let status=await vpn.loadCurrentConnectionState(), !Task.isCancelled {
@@ -388,10 +429,11 @@ private struct SessionView: View {
                 model.startPollingDetails()
             }
             .sheet(isPresented:$vpn.showBrowser, onDismiss:{
+                if vpn.loginSucceeded || vpn.loginErrorMessage != nil { return }
                 vpn.resolveLoginAfterBrowserClose { model.cancelPendingLogin() }
             }) {
                 if let raw=vpn.loginURL,let url=URL(string:raw),["http","https"].contains(url.scheme ?? "") {
-                    Browser(url:url).ignoresSafeArea()
+                    Browser(url:url).id(url).ignoresSafeArea()
                 } else {Text("无法打开登录地址").onAppear { model.cancelPendingLogin() }}
             }
             .alert("当前 Wi-Fi 已被限制",isPresented:$model.showPixiuWifiAlert) {

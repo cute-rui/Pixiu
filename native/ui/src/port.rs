@@ -1,7 +1,7 @@
 use pixiu_core::Profile;
 use serde_json::{Value, json};
 
-fn connected(status: &Value) -> bool {
+pub(super) fn connected(status: &Value) -> bool {
     matches!(
         status["daemonStatus"].as_str(),
         Some("Connected" | "已连接" | "connected")

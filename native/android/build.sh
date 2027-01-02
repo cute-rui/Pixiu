@@ -19,4 +19,4 @@ for target in x86_64-linux-android aarch64-linux-android; do
   llvm-strip -o "$PIXIU_LIBS/$abi/libnsh.so" "target/$target/release/libpixiu_ui.so"
 done
 cd "$root/android-client"
-bash gradlew -I "$root/native/android/host.gradle" :app:assembleDebug
+bash gradlew -I "$root/native/android/host.gradle" :app:assembleDebug :app:assembleDebugAndroidTest

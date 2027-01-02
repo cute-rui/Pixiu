@@ -11,6 +11,7 @@ gradle.beforeProject { p ->
                 main.res.setSrcDirs([new File(host,'res'), System.getenv('PIXIU_RES')])
                 main.assets.setSrcDirs([])
                 main.jniLibs.setSrcDirs([System.getenv('PIXIU_LIBS')])
+                dsl.sourceSets.getByName("androidTest").java.setSrcDirs([new File(host,'tests')])
                 dsl.buildFeatures.viewBinding = false
                 dsl.buildTypes.getByName('release').signingConfig = null
                 if (p.gradle.startParameter.taskNames.any { it.contains('Release') }) {
